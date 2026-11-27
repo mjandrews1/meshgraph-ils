@@ -1,0 +1,8 @@
+# Test-only dependencies. Runtime deps (yottadb binding, tarantool client)
+# come from the guest provisioning; yottadb is deliberately NOT listed:
+# the binding is installed by the YottaDB installer, not pip.
+pytest
+pexpect        # expect-in-Python for the REPL surfaces (the no-Tcl decision)
+httpx          # the curl-able API client (route tests)
+pytest-bdd     # Gherkin acceptance features (Phase 2+)
+tarantool      # net.box client for projection assertions
