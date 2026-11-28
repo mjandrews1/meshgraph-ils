@@ -19,11 +19,11 @@ Layout:
 
     pytest.ini, requirements-tests.txt   test runner config
     ils/tests/                           the suite (README there)
-    docs/                                NLM bulk data access points reference
+    docs/                                data sources and access points reference
     (application code migrates under ils/ as phases land)
 
-Upstream NLM data sources, download cadences, and license terms:
-see docs/nlm-data-sources.md.
+Upstream data sources, download cadences, and license terms:
+see docs/data-sources.md.
 
 Running tests: see ils/tests/README.md. Phase 1 runs inside the ils guest;
 Phase 2+ route tests need OPAC_URL pointed the way a real client reaches

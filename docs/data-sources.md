@@ -1,0 +1,156 @@
+# Data sources and access points
+
+Verified Nov 26-27, 2026. Upstream sources the meshgraph ils loaders
+consume or point at: canonical access points, download cadences, and
+license constraints. Mirrored from the project design notes so the repo
+is self-contained.
+
+## NLM sources
+
+- MeSH RDF portal / identifier service: https://id.nlm.nih.gov/mesh/
+  SPARQL editor and endpoint, RESTful lookup (e.g.
+  https://id.nlm.nih.gov/mesh/D015242.json), full N-Triples download.
+  Descriptor URIs (https://id.nlm.nih.gov/mesh/D#######) are the
+  canonical identity keys for descriptor nodes.
+
+- NLM Data Distribution program (preferred bulk-download hub):
+  https://www.nlm.nih.gov/databases/download/data_distrib_main.html
+  Three product families: MEDLINE/PubMed (annual baseline XML plus daily
+  update files with new/revised/deleted citations), MeSH, Catalog Record
+  Data.
+
+- MeSH downloads: https://www.nlm.nih.gov/databases/download/mesh.html
+  XML, MARC 21, and RDF formats. MeSH RDF is posted daily (Mon-Fri);
+  XML and MARC files are posted annually; the ASCII serialization was
+  discontinued in January 2026 (archives through 2025). Production-year
+  DTDs are posted on the same page.
+
+- Catalog Record Data (CatLine/SerLine upstream):
+  https://www.nlm.nih.gov/databases/download/catalog.html
+  Catfile, CatfilePlus, and Serfile in NLMXML, MARCXML, and MARC 21.
+  Searchable via LocatorPlus / NLM Catalog. Since the 2021 MARC
+  republishing, the MeSH RDF URI rides in the 024 field of MeSH MARC
+  records, so MARC-sourced records can key on descriptor URIs directly.
+
+- MEDLINE/PubMed Baseline Repository: https://mbr.nlm.nih.gov/
+  Historical yearly baselines plus MeSH heading usage-history files
+  (heading frequency by treecode / UMLS semantic group). Candidate priors
+  for literature-based-discovery traversal weighting.
+
+- PMC article datasets (AWS Registry of Open Data):
+  https://registry.opendata.aws/ncbi-pmc/
+  Full text stays out of scope for meshgraph ils; the DOI/PMCID pointer
+  plus availability attribute references this dataset if selective
+  task-driven retrieval is ever built.
+
+- NLM Dataset Catalog (biomedical datasets across repositories):
+  https://datasetcatalog.nlm.nih.gov/
+  NLM products and services index:
+  https://eresources.nlm.nih.gov/nlm_eresources/
+
+- UMLS Knowledge Sources downloads (RxNorm, SNOMED; licence-bound):
+  https://www.nlm.nih.gov/research/umls/licensedcontent/umlsknowledgesources.html
+
+## Non-NLM sources
+
+- medRxiv/bioRxiv preprint metadata API: https://api.biorxiv.org/
+  Serves both servers (api.medrxiv.org is an alias). Endpoints:
+  pubs/[server]/[interval]/[cursor] and details/[server]/...; help at
+  https://api.biorxiv.org/pubs/help . There is no bulk dump; preprint
+  ingestion is a date-interval crawl, which the per-source refresh
+  policy must account for.
+
+- ClinicalTrials.gov (API v2): https://clinicaltrials.gov/data-api/api
+  JSON study records; bulk download guidance:
+  https://clinicaltrials.gov/data-api/how-download-study-records .
+  The classic site and its XML API are being migrated; check the API
+  migration guide before building against legacy endpoints.
+
+- PubChem: downloads overview
+  https://pubchem.ncbi.nlm.nih.gov/docs/downloads ;
+  bulk FTP https://ftp.ncbi.nlm.nih.gov/pubchem/ ;
+  PubChem RDF FTP https://pubchem.ncbi.nlm.nih.gov/docs/rdf-ftp .
+
+- ChEBI: downloads https://www.ebi.ac.uk/chebi/downloads
+  OWL, OBO, SDF, flat files, and PostgreSQL dump;
+  FTP https://ftp.ebi.ac.uk/pub/databases/chebi/ .
+
+- RxNorm full release:
+  https://www.nlm.nih.gov/research/umls/rxnorm/docs/rxnormfiles.html
+  Pipe-delimited RRF, no MetamorphoSys; free of charge but requires a
+  UTS account (credential handling per the secrets rule: machine-local,
+  root-only, never in this repo). The current prescribable-content
+  subset needs no login:
+  https://www.nlm.nih.gov/research/umls/rxnorm/docs/prescribe.html
+  Licence nuance: RxNorm alone is free; the UMLS-gated scenario is the
+  combined MeSH+RxNorm+SNOMED crosswalks, and umls_active fails closed.
+
+- Retraction Watch Database, now Crossref-operated:
+  CSV in Git, updated every working day:
+  https://gitlab.com/crossref/retraction-watch-data
+  (retraction_watch.csv); retractions are also flagged in the Crossref
+  REST API (update-type=retraction). User guide:
+  https://retractionwatch.com/retraction-watch-database-user-guide/ ;
+  Crossref service page:
+  https://www.crossref.org/documentation/retrieve-metadata/retraction-watch/
+  Note (Nov 2026): the "EMRALD" database named in older design notes has
+  no findable live access point; treat RWDB via Crossref as the
+  retraction source of record and RetractBase
+  (https://retractbase.csic.es/) as a browsing/analysis layer.
+
+- ORCID: annual Public Data File (XML; licence-gated):
+  https://info.orcid.org/documentation/integration-guide/working-with-bulk-data/
+  Public API base: https://pub.orcid.org/ . Author-identity feature
+  source for preprint linking records; check the bulk-file licence
+  before any redistribution.
+
+- ISSN / ISSN-L: portal https://portal.issn.org/ ; ISSN-L matching
+  table download:
+  https://www.issn.org/services/online-services/access-to-issn-l-table/
+  The ISSN-L is the canonical serial-identity join key.
+
+- LCNAF (CatLine author headings): LC Linked Data Service
+  https://id.loc.gov/authorities/names.html (machine access via
+  id.loc.gov).
+
+- SemMedDB (LBD pilot foundation; semantic predications over MEDLINE,
+  including NEG_PREDS/EXCLUDED for polarity):
+  https://lhncbc.nlm.nih.gov/temp/SemRep_SemMedDB_SKR/SemMedDB_download.html
+  (the canonical ii.nlm.nih.gov page may redirect; record the VER
+  version and fetch date at load time).
+
+- Author-ity 2018 (Torvik/Smalheiser PubMed author-disambiguation
+  dataset; method reference for cross-domain author matching):
+  https://databank.illinois.edu/datasets/IDB-2273402
+  Illinois Data Bank, 2021 release.
+
+## License terms
+
+- NLM: https://www.nlm.nih.gov/databases/download.html
+  No signed license agreement is needed, but use implies the NLM Terms
+  and Conditions: acknowledge NLM as the source in a clear and
+  conspicuous manner; do not imply NLM endorsement; when republishing or
+  redistributing, maintain the most current version of the data or make
+  clear that the copy may not reflect NLM's current data. Binding for any
+  published or redistributed meshgraph output.
+
+- UMLS licence sensitivity gates combined MeSH+RxNorm+SNOMED
+  crosswalks; the resolver's umls_active gate fails closed without it.
+
+- ORCID public data file and preprint APIs carry their own terms; check
+  per-source license/usage terms during implementation (binding design
+  requirement, not an afterthought).
+
+## Loader impact (binding design requirements)
+
+- Every MeSH-indexing edge stores the MeSH version it was created under;
+  superseded edges are kept, historical releases retained. MeSH RDF
+  moves daily while the annual XML/MARC production year is what
+  year-end processing keys on; SCR records update daily in every format.
+- Descriptor URIs from the MeSH RDF portal are the descriptor identity
+  keys; the MARC 024 embedding gives MARC-sourced records the same key.
+- Per-source refresh policy and as-of timestamps are design requirements
+  (MeSH RDF daily, PubMed daily updates, MARC slow, preprints crawled by
+  date interval, RWDB CSV every working day).
+- Retraction edges import with source provenance (Crossref RWDB), never
+  inferred; inferred/published edges stay distinguishable.
