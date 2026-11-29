@@ -1,0 +1,19 @@
+{
+  "model_rev": "pilot-2026-11-29",
+  "contract": "HUMAN-REVISED ONLY (Nov 25 design): never auto-fit, never machine-edited; 3 consecutive REDs = model-or-system drift, a human updates a band with a written why. Pilot bands are WIDE ON PURPOSE: pilot green is not full-scale confidence.",
+  "bands": {
+    "ffi_get_warm": {
+      "measured_layer": "YDBPython binding get() on the live ^syncState('mesh') node, read-only, actual contention. Re-baseline when the Lua FFI serving layer lands (capacity model for that layer: 1-5us typ / 15us max).",
+      "typ_p50_us": 50,
+      "max_p95_us": 200,
+      "n": 1000
+    },
+    "netbox_rtt": {
+      "measured_layer": "tarantool python client ping() RTT, guest loopback 127.0.0.1:3301, same posture as the sync daemon. Re-baseline when the production client layer lands (capacity model: 100-300us typ / 600us max).",
+      "typ_p50_us": 300,
+      "max_p95_us": 800,
+      "n": 100
+    }
+  },
+  "not_measurable_yet": ["opac_browse", "facet_count", "fts_title", "rebuild_mesh_edge", "loader_rate"]
+}
