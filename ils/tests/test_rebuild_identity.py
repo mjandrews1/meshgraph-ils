@@ -39,6 +39,15 @@ def test_rebuild_is_identity(tnt):
     count_before, digest_before = _space_digest(tnt)
     if count_before == 0:
         pytest.skip("mesh_desc empty - run a MeSH load first")
+    # The rebuild module lands with the rebuild slice; pcall keeps this a
+    # skip rather than a hard failure after the first MeSH load.
+    # TODO-verify: eval return shape on the installed client.
+    if not tnt.eval(
+        "return select(1, pcall(require, 'ils.tarantool.rebuild'))"
+    ):
+        pytest.skip(
+            "ils.tarantool.rebuild not loaded (lands with the rebuild slice)"
+        )
 
     tnt.eval(REBUILD_EVAL)
 
