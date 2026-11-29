@@ -8,6 +8,7 @@ Two properties, straight from the design's vertical-slice principles:
 """
 import hashlib
 import os
+import re
 
 import pytest
 
@@ -41,10 +42,15 @@ def test_rebuild_is_identity(tnt):
         pytest.skip("mesh_desc empty - run a MeSH load first")
     # The rebuild module lands with the rebuild slice; pcall keeps this a
     # skip rather than a hard failure after the first MeSH load.
-    # TODO-verify: eval return shape on the installed client.
-    if not tnt.eval(
-        "return select(1, pcall(require, 'ils.tarantool.rebuild'))"
-    ):
+    # Return shape live-verified Nov 29 2026 (the first load's run):
+    # eval ALWAYS gives the Python client a LIST of the Lua returns, so
+    # a bare `if not tnt.eval(...)` is always false-negative (a list
+    # holding False is truthy) - and select(1, ...) returns ALL pcall
+    # results, not the first. Take [0] of the list explicitly.
+    loaded = tnt.eval(
+        "local ok = pcall(require, 'ils.tarantool.rebuild'); return ok"
+    )
+    if not (loaded and loaded[0]):
         pytest.skip(
             "ils.tarantool.rebuild not loaded (lands with the rebuild slice)"
         )
@@ -62,13 +68,22 @@ def test_rebuild_is_identity(tnt):
 
 def test_space_count_matches_globals(mumps, tnt):
     """No silent divergence: entity globals and mesh_desc agree on count."""
-    g = int(mumps(
-        'set (n,w)="" f s w=$O(^entity("mesh",w)) q:w="" s n=n+1 write n,!'
-    ).stdout.strip() or 0)
+    # Count with the write AFTER the loop (the old one-liner had the
+    # write inside the FOR body: with data it printed one number per
+    # record and stdout could never parse as a count; with no visible
+    # data it printed nothing and read as 0).
+    out = mumps(
+        'set (n,w)=""\n'
+        'f  s w=$O(^entity("mesh",w)) q:w=""  s n=n+1\n'
+        'write "count=",n,!\n'
+    )
+    m = re.search(r"count=(\d+)", out.stdout)
+    g = int(m.group(1)) if m else 0
     count, _ = _space_digest(tnt)
     if g == 0 and count == 0:
         pytest.skip("no data loaded yet")
     assert count == g, (
         f"space holds {count} tuples but globals hold {g} entities - "
         "projection diverged from truth"
+        f" (mumps stdout={out.stdout!r} stderr={out.stderr!r})"
     )
