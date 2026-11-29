@@ -25,7 +25,9 @@ readonly PFORTH_DIR=/opt/pforth
 readonly BUILD_OUT="$PFORTH_DIR/build"
 
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
-REPO_ROOT=$(dirname "$SCRIPT_DIR")
+# Script lives at <root>/ils/probes/: repo root is TWO levels up (found
+# live Nov 29 2026 - one level produced /ils/ils/probes/ and the abort).
+REPO_ROOT=$(dirname "$(dirname "$SCRIPT_DIR")")
 test -f "$REPO_ROOT/ils/probes/pforth_custom.c" || { echo "pforth_custom.c not found at $REPO_ROOT/ils/probes/" >&2; exit 1; }
 
 # Guest build deps (Ubuntu 26.04): cmake drives the 4-step build; gcc and
