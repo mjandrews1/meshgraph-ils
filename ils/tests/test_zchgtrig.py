@@ -66,14 +66,19 @@ def test_trigger_failure_is_atomic_fail_closed(mumps, scratch_ok):
     the next line after a trigger error and exits 0, so returncode is NOT
     evidence; $DATA=0 plus an unchanged ^zchgSeq is the fail-closed proof.
     """
-    if mumps("write $L($T(^ZCHGTRB)),!").stdout.strip() == "0":
+    # $T() aborts the whole line when the routine is missing (nothing is
+    # printed), so the "len=" tag is the presence check.
+    p = mumps('set t=$T(^ZCHGTRB) write "len=",$L(t),!')
+    if "len=" not in p.stdout:
         pytest.skip("ZCHGTRB (broken-trigger fixture routine) not installed")
 
     with open("/tmp/ilstrig-broken.trg", "w") as f:
         f.write(BROKEN_TRG)
-    # $ZTRIGGER("file",path) loads and returns 1 on success.
-    p = mumps('write $ZTRIGGER("file","/tmp/ilstrig-broken.trg"),!')
-    assert p.stdout.strip() == "1", (
+    # $ZTRIGGER("file",path) returns 1 on success, but its diagnostics
+    # print to STDOUT during argument evaluation; assert on the tagged
+    # return-value line instead of whole-output equality (live-verified).
+    p = mumps('set r=$ZTRIGGER("file","/tmp/ilstrig-broken.trg") write "rc=",r,!')
+    assert "rc=1" in p.stdout, (
         f"broken trigger did not load: stdout={p.stdout!r} stderr={p.stderr!r}"
     )
 
@@ -85,8 +90,8 @@ def test_trigger_failure_is_atomic_fail_closed(mumps, scratch_ok):
 
     # Remove the broken def by name, then reinstall the real set and
     # prove the positive path again.
-    p = mumps('write $ZTRIGGER("item","-ilszcbroken"),!')
-    assert p.stdout.strip() == "1", f"broken trigger did not delete: {p.stdout!r}"
+    p = mumps('set r=$ZTRIGGER("item","-ilszcbroken") write "rc=",r,!')
+    assert "rc=1" in p.stdout, f"broken trigger did not delete: {p.stdout!r}"
     if not os.path.exists(INSTALL_REAL):
         pytest.fail(
             f"cannot reinstall real trigger: {INSTALL_REAL} missing - "

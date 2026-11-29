@@ -9,6 +9,7 @@
 #   2. installs + compiles ZCHGTRIG.m (and ZCHGTRB.m, the negative-test
 #      fixture routine) into the installdir: M objects in $ydb_dist and,
 #      when the utf8 tree exists, UTF-8 twin objects in $ydb_dist/utf8
+#      (best-effort; see below)
 #   3. loads ils/m/zchgtrig.trg via mupip trigger (identical-signature
 #      reloads are no-ops)
 #   4. end-to-end smoke: one ^entity write bumps ^zchgSeq by exactly 1
@@ -16,9 +17,8 @@
 #      logged too (the two smoke records stay in ^zchg; the sync daemon
 #      reconciles them from ^entity truth, where the node is gone)
 #
-# Live-verified findings this script encodes (sandbox rehearsal, YottaDB
-# r2.06, Nov 29 2026; the guest runs r2.04 with the same trigger
-# semantics):
+# Live-verified findings this script encodes (sandbox rehearsal + first
+# guest run, YottaDB r2.06/r2.04, Nov 29 2026):
 #   - Trigger definitions are CHSET-BOUND: a def loaded by an M-chset
 #     process makes UTF-8 writers fail-closed and vice versa, and
 #     dual-chset coexistence is impossible (verified: both chsets fail).
@@ -27,6 +27,11 @@
 #     this script deliberately does NOT set ydb_chset and loads the defs
 #     in M. A UTF-8 writer would fail LOUDLY, which is the drafts 7.2
 #     fail-closed posture, never silent divergence.
+#   - The UTF-8 twin-object compile is BEST-EFFORT and must not abort the
+#     install: the live guest cannot even start utf8-mode mumps
+#     (%YDB-E-DLLNOOPEN libicuio.so missing), which is harmless because
+#     the canonical posture is M anyway. No trigger may depend on the
+#     utf8 tree.
 #   - WRITER PROCESSES MUST EXPORT ydb_routines INCLUDING $ydb_dist, or
 #     trigger routines do not resolve and writes FAIL CLOSED
 #     (ZLINKFILE FILENOTFND). The sync daemon only writes ^syncState
@@ -81,9 +86,14 @@ install -m 644 "$SRC_DIR/ZCHGTRIG.m" "$SRC_DIR/ZCHGTRB.m" "$YDB_DIST/"
 ( cd "$YDB_DIST" && ./mumps ZCHGTRIG.m && ./mumps ZCHGTRB.m )
 echo "M objects compiled: $YDB_DIST/ZCHGTRIG.o $YDB_DIST/ZCHGTRB.o"
 if [[ -d "$YDB_DIST/utf8" ]]; then
-    ( cd "$YDB_DIST/utf8" && ydb_chset=UTF-8 "$YDB_DIST/mumps" "$YDB_DIST/ZCHGTRIG.m" \
-        && ydb_chset=UTF-8 "$YDB_DIST/mumps" "$YDB_DIST/ZCHGTRB.m" )
-    echo "UTF-8 objects compiled: $YDB_DIST/utf8/ZCHGTRIG.o $YDB_DIST/utf8/ZCHGTRB.o"
+    if ( cd "$YDB_DIST/utf8" && ydb_chset=UTF-8 "$YDB_DIST/mumps" "$YDB_DIST/ZCHGTRIG.m" \
+        && ydb_chset=UTF-8 "$YDB_DIST/mumps" "$YDB_DIST/ZCHGTRB.m" ); then
+        echo "UTF-8 objects compiled: $YDB_DIST/utf8/ZCHGTRIG.o $YDB_DIST/utf8/ZCHGTRB.o"
+    else
+        echo "WARN: UTF-8 twin-object compile failed (utf8-mode mumps unusable"
+        echo "      here, e.g. missing ICU libs). Continuing: the canonical"
+        echo "      posture is M-chset; no trigger may depend on the utf8 tree."
+    fi
 fi
 
 # 2) Trigger definitions. Idempotent: identical-signature reload reports

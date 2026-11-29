@@ -22,6 +22,7 @@ TRIGGER WRITERS fail closed with ZLINKFILE FILENOTFND without it
 """
 import glob
 import os
+import re
 import subprocess
 
 import pytest
@@ -67,20 +68,28 @@ def ydb_env():
 def mumps(ydb_env):
     """Run M code through mumps -direct; returns a CompletedProcess.
 
-    Note (live-verified Nov 29 2026): mumps -direct CONTINUES at the next
-    line after an in-session error and exits 0, so returncode is not
-    evidence of success; assert on stdout content instead.
+    Notes (live-verified Nov 29 2026, first live exercise on the guest):
+    - mumps -direct prints a "YDB>" prompt per input line INTO STDOUT
+      (even on a pipe); the fixture strips prompt lines so callers parse
+      only their own output.
+    - mumps -direct CONTINUES at the next line after an in-session error
+      and exits 0, so returncode is not evidence of success; assert on
+      stdout content instead.
     """
     mumps_bin = os.path.join(ydb_env["ydb_dist"], "mumps")
+    prompt = re.compile(r"(?m)^YDB>\s?")
 
     def _run(code, timeout=120):
-        return subprocess.run(
+        p = subprocess.run(
             [mumps_bin, "-direct"],
             input=code,
             capture_output=True,
             text=True,
             timeout=timeout,
             env=ydb_env,
+        )
+        return subprocess.CompletedProcess(
+            p.args, p.returncode, prompt.sub("", p.stdout), p.stderr
         )
 
     return _run
