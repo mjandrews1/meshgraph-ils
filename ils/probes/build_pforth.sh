@@ -84,17 +84,23 @@ cp "$PFORTH_DIR/fth/pforth_standalone" "$BUILD_OUT/pforth_standalone"
 echo "binary: $BUILD_OUT/pforth_standalone"
 
 # Self-verify: a real read-only round trip against the live (empty)
-# entity region. YDB.NEXT with no subscript = $ORDER(^entity) - first
+# entity region. YDB.NEXT with no subscript = $O(^entity("")) - first
 # subscript or a clean empty result, never an error on a healthy region.
-# BYE-CODE (pForth >= 2.0.0) carries the verdict to the exit status.
+# Exit-code contract (found live, attempt 3): the probe file does NOT end
+# with BYE - a BYE thrown from inside an included source file unwinds
+# through the include machinery and the process exit code becomes
+# (THROW_BYE & 0xff) = 0, MASKING the verdict (SMOKE-FAIL printed yet the
+# build script read success). The clean EOF exit is the path that returns
+# BYE-CODE (pForth's own mkdicdat.fth terminates by EOF, never BYE);
+# stdin </dev/null guarantees it even from an interactive terminal.
 export ydb_dist="$d" ydb_gbldir=/var/lib/yottadb/ols/ils.gld
 cat > /tmp/pforth-smoke.4th << 'EOF'
 : smoke
     s" entity" s" " YDB.NEXT
-    IF  ." SMOKE-FAIL" CR  -1 BYE-CODE !  BYE
+    IF  ." SMOKE-FAIL" CR  -1 BYE-CODE !
     THEN ." SMOKE-OK" CR
 ;
-smoke bye
+smoke
 EOF
-"$BUILD_OUT/pforth_standalone" -q /tmp/pforth-smoke.4th
+"$BUILD_OUT/pforth_standalone" -q /tmp/pforth-smoke.4th < /dev/null
 echo "build complete: probe ABI frozen, smoke passed"

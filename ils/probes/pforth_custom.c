@@ -28,7 +28,9 @@
 **       return kinds cannot collide.
 **   YDB.NEXT       ( nameAddr nameLen subAddr subLen -- status )
 **       $ORDER forward: the subscript after ^name[sub] into the result
-**       buffer (BUFLEN 0 = none). subLen 0 = from the first subscript.
+**       buffer (BUFLEN 0 = none). subLen 0 = the $O(^name("")) form
+**       (one empty starting subscript - a bare zero-subscript call is
+**       not a legal $ORDER and errors; found live, attempt 3).
 **   YDB.PREV       ( nameAddr nameLen subAddr subLen -- status )
 **       $ORDER backward, same conventions.
 **   YDB.NODE.NEXT  ( nameAddr nameLen subAddr subLen -- status )
@@ -124,13 +126,43 @@ static cell_t IlsData( cell_t NameAddr, cell_t NameLen, cell_t SubAddr, cell_t S
     return (cell_t) data;         /* 0/1/10/11, all >= 0 */
 }
 
+/* Like ils_setup, but for the $ORDER walk words: subLen 0 becomes ONE
+ * EMPTY subscript, the M form $O(^name("")) - ydb_subscript_next_s with
+ * zero subscripts is not a legal $ORDER call and returns an error
+ * (found live: SMOKE-FAIL on an empty, healthy region, attempt 3).
+ * $QUERY (YDB.NODE.NEXT) keeps subs_used 0 = $Q(^name), which IS legal. */
+static char ils_empty_sub[1];
+
+static void ils_setup_order( ydb_buffer_t *varname, cell_t NameAddr, cell_t NameLen,
+                             ydb_buffer_t *sub, cell_t SubAddr, cell_t SubLen,
+                             int *subs_used )
+{
+    varname->buf_addr = (char *) NameAddr;
+    varname->len_alloc = (unsigned int) NameLen;
+    varname->len_used = (unsigned int) NameLen;
+
+    if( SubLen > 0 )
+    {
+        sub[0].buf_addr = (char *) SubAddr;
+        sub[0].len_alloc = (unsigned int) SubLen;
+        sub[0].len_used = (unsigned int) SubLen;
+    }
+    else
+    {
+        sub[0].buf_addr = ils_empty_sub;
+        sub[0].len_alloc = 1;
+        sub[0].len_used = 0;
+    }
+    *subs_used = 1;
+}
+
 static cell_t IlsSubNext( cell_t NameAddr, cell_t NameLen, cell_t SubAddr, cell_t SubLen )
 {
     ydb_buffer_t varname, sub[1], ret;
     int subs_used;
     int status;
 
-    ils_setup( &varname, NameAddr, NameLen, sub, SubAddr, SubLen, &subs_used );
+    ils_setup_order( &varname, NameAddr, NameLen, sub, SubAddr, SubLen, &subs_used );
     ils_mkbuf( &ret, ils_result_buf, ILS_RESULT_SIZE );
 
     status = ydb_subscript_next_s( &varname, subs_used, sub, &ret );
@@ -144,7 +176,7 @@ static cell_t IlsSubPrev( cell_t NameAddr, cell_t NameLen, cell_t SubAddr, cell_
     int subs_used;
     int status;
 
-    ils_setup( &varname, NameAddr, NameLen, sub, SubAddr, SubLen, &subs_used );
+    ils_setup_order( &varname, NameAddr, NameLen, sub, SubAddr, SubLen, &subs_used );
     ils_mkbuf( &ret, ils_result_buf, ILS_RESULT_SIZE );
 
     status = ydb_subscript_previous_s( &varname, subs_used, sub, &ret );
