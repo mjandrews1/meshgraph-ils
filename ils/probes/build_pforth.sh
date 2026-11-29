@@ -62,12 +62,19 @@ git -C "$PFORTH_DIR" checkout --quiet "$PFORTH_PIN"
 # pForth extension point (upstream default carries only CTest0/CTest1).
 cp "$REPO_ROOT/ils/probes/pforth_custom.c" "$PFORTH_DIR/csrc/pfcustom.c"
 
-# Build against the YottaDB headers and library in the installdir, with
-# an rpath so the binary finds libyottadb.so without LD_LIBRARY_PATH
+# Build against the YottaDB headers and library in the installdir. The
+# library goes in CMAKE_C_STANDARD_LIBRARIES, which CMake appends at the
+# END of every executable link line: CMAKE_EXE_LINKER_FLAGS land BEFORE
+# the objects, so -lyottadb there cannot resolve symbols from the static
+# libPForth_lib.a (found live attempt 3: undefined reference to
+# ydb_get_s and friends). rpath is a plain flag, so linker flags are
+# fine for it: the binary finds libyottadb.so without LD_LIBRARY_PATH
 # (probes only need to export ydb_dist + ydb_gbldir).
 cmake -S "$PFORTH_DIR" -B "$PFORTH_DIR/guestbuild" \
     -DCMAKE_C_FLAGS="-I$d" \
-    -DCMAKE_EXE_LINKER_FLAGS="-L$d -lyottadb -Wl,-rpath,$d"
+    -DCMAKE_C_STANDARD_LIBRARIES="-L$d -lyottadb" \
+    -DCMAKE_CXX_STANDARD_LIBRARIES="-L$d -lyottadb" \
+    -DCMAKE_EXE_LINKER_FLAGS="-Wl,-rpath,$d"
 cmake --build "$PFORTH_DIR/guestbuild" -j"$(nproc)"
 
 # Output contract: the CMake build puts binaries in fth/; the infra
