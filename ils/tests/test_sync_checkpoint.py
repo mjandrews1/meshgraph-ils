@@ -31,7 +31,7 @@ def daemon_mod(ydb):
 
 def test_checkpoint_never_regresses(daemon_mod, ydb):
     """A stale writer (lower seq) must not move the checkpoint backward."""
-    cur = int(ydb.get(name="^syncState", subs=("mesh",)) or 0)
+    cur = int(ydb.get(name="^syncState", subsarray=("mesh",)) or 0)
     try:
         daemon_mod.advance_checkpoint(cur - 10)
     except Exception as exc:  # noqa: BLE001
@@ -39,15 +39,15 @@ def test_checkpoint_never_regresses(daemon_mod, ydb):
         # yottadb binding; a refusal of any shape is acceptable, a silent
         # regression is not.
         assert cur - 10 < cur, "raised on a non-stale advance - check the test"
-    after = int(ydb.get(name="^syncState", subs=("mesh",)) or 0)
+    after = int(ydb.get(name="^syncState", subsarray=("mesh",)) or 0)
     assert after >= cur, f"checkpoint regressed: {cur} -> {after}"
 
 
 def test_checkpoint_advances(daemon_mod, ydb):
     """A fresh writer (higher seq) does move the checkpoint forward."""
-    cur = int(ydb.get(name="^syncState", subs=("mesh",)) or 0)
+    cur = int(ydb.get(name="^syncState", subsarray=("mesh",)) or 0)
     daemon_mod.advance_checkpoint(cur + 1)
-    after = int(ydb.get(name="^syncState", subs=("mesh",)) or 0)
+    after = int(ydb.get(name="^syncState", subsarray=("mesh",)) or 0)
     assert after == cur + 1, f"checkpoint did not advance: {cur} -> {after}"
     # Leave no drift behind: restore the pre-test value through the same path.
     daemon_mod.advance_checkpoint(cur) if cur < after else None
