@@ -1,0 +1,17 @@
+[Unit]
+Description=MeshGraph ILS sync daemon (YottaDB ^zchg -> Tarantool projections)
+After=network-online.target tarantool-ils.service
+Wants=network-online.target tarantool-ils.service
+
+[Service]
+Type=simple
+EnvironmentFile=/etc/ils/sync.env
+ExecStart=/opt/meshgraph-ils/.venv/bin/python /opt/meshgraph-ils/ils/sync/daemon.py
+Restart=always
+RestartSec=5
+# Phase 1: runs as root (TODO: dedicated user once YottaDB write-ownership
+# on the LUKS passthrough is settled). Tarantool listens on guest loopback
+# only, so the connection posture is loopback regardless of this user.
+
+[Install]
+WantedBy=multi-user.target

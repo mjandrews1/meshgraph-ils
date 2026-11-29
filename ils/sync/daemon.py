@@ -1,0 +1,185 @@
+"""meshgraph ILS sync daemon (Phase 1 forward slice).
+
+Reads the ^zchg change-log appended by the ZCHGTRIG M trigger (future slice;
+until it is installed, ^zchgSeq is undefined = head 0 = the daemon idles
+harmlessly) and batch-applies change records into the Tarantool projection
+spaces, checkpointing the applied position in ^syncState("mesh") under the
+drafts-7.3 TP fence: checkpoints only ever advance.
+
+Phase 1 change-record contract (^zchg(seq), written by the trigger slice):
+    "<family>,<node-id>,<action>,<asof>"
+split on at most 3 commas; family and node-id must not contain commas.
+e.g. "mesh,ILSTEST,set,66677,43210.5" (asof may itself contain commas).
+    family:  entity family; "mesh" is applied in Phase 1
+    node-id: node id under ^entity(family, id, ...) (test_zchgtrig contract:
+             the record must name the written node, e.g. ILSTEST)
+    action:  "set" | "kill" (informational only; truth is always re-read
+             from ^entity, so a kill of a leaf that leaves the id branch
+             extant still yields an upsert of current truth)
+    asof:    write timestamp, informational
+
+Projection: space "mesh_desc", one tuple per id: (id, value) where value is
+str(^entity("mesh", id)) or "" when that node holds children but no value;
+the tuple is deleted when data(^entity, ("mesh", id)) == 0 (branch gone).
+This matches the count contract in test_rebuild_identity
+(one tuple per $O(^entity("mesh",w)) walk) and keeps every tuple purely
+globals-derived (rebuild == identity). Spaces are disposable projections.
+
+Unknown families are skipped but the checkpoint still advances over their
+records (design: cadence-lagged projections later; any late-landing
+projection is backfilled by rebuild-from-globals, not by replay).
+
+Abort-gaps (a seq that never existed: an aborted trigger transaction skips
+seq numbers) are harmless: the daemon advances past them.
+
+Malformed records (present but unparseable) or projection failures hold the
+checkpoint at the last applied seq and retry on the next poll; the lag is the
+pipeline-death metric (watch.4th probe, later slice).
+
+Runtime environment (unit EnvironmentFile=/etc/ils/sync.env):
+    ydb_dist, ydb_gbldir, ILS_SYNC_POLL, TNT_HOST, TNT_PORT, TNT_USER,
+    TNT_PASS (TNT_* default to guest loopback 127.0.0.1:3301, the Phase 1
+    posture recorded with schema.lua: loopback listener, guest account).
+"""
+import logging
+import os
+import signal
+import sys
+import time
+
+import tarantool
+import yottadb
+
+CHECKPOINT_GLOBAL = "^syncState"
+CHECKPOINT_SUB = "mesh"
+CHANGELOG_GLOBAL = "^zchg"
+SEQ_GLOBAL = "^zchgSeq"
+ENTITY_GLOBAL = "^entity"
+FAMILY = "mesh"
+SPACE = "mesh_desc"
+
+POLL_SECONDS = float(os.environ.get("ILS_SYNC_POLL", "5"))
+TNT_HOST = os.environ.get("TNT_HOST", "127.0.0.1")
+TNT_PORT = int(os.environ.get("TNT_PORT", "3301"))
+TNT_USER = os.environ.get("TNT_USER") or None
+TNT_PASS = os.environ.get("TNT_PASS") or None
+
+log = logging.getLogger("ils-sync")
+
+# Top-level Tarantool connection (Phase-1 pattern, accepted by the test
+# fixture): fail fast at start, before the first poll.
+tnt = tarantool.Connection(TNT_HOST, TNT_PORT, user=TNT_USER, password=TNT_PASS)
+tnt.ping()
+
+_run = True
+
+
+def _stop(signum, frame):
+    global _run
+    _run = False
+
+
+def get_checkpoint() -> int:
+    """Current applied position; 0 when ^syncState("mesh") is undefined."""
+    v = yottadb.get(CHECKPOINT_GLOBAL, (CHECKPOINT_SUB,))
+    return int(v) if v is not None else 0
+
+
+def _fence(seq: int) -> int:
+    """TP callback (7.3 fence): write the checkpoint only if seq > current.
+
+    Runs inside ydb_tp_s: a conflicting concurrent advance restarts the
+    transaction and re-reads the current value, so a stale writer can never
+    regress the checkpoint. Returns YDB_OK to commit; a refusal is the
+    commit of a no-op.
+    """
+    cur = get_checkpoint()
+    if seq <= cur:
+        return yottadb.YDB_OK
+    yottadb.set(CHECKPOINT_GLOBAL, (CHECKPOINT_SUB,), str(seq))
+    return yottadb.YDB_OK
+
+
+def advance_checkpoint(seq: int) -> int:
+    """Advance ^syncState("mesh") to seq under the TP fence. Never regresses."""
+    return yottadb.tp(_fence, args=(seq,))
+
+
+def _project_mesh(node_id: str) -> None:
+    """Reconcile one mesh id's tuple against ^entity truth (never the record)."""
+    if yottadb.data(ENTITY_GLOBAL, (FAMILY, node_id)) == 0:
+        tnt.delete(SPACE, node_id)  # id branch gone: drop the tuple
+        return
+    v = yottadb.get(ENTITY_GLOBAL, (FAMILY, node_id))
+    value = v.decode("utf-8") if v is not None else ""
+    tnt.replace(SPACE, (node_id, value))
+
+
+def sync_pass() -> int:
+    """Apply pending change records; returns the (possibly new) checkpoint.
+
+    Never raises for per-record problems: parse failures and projection
+    errors hold the checkpoint and are retried on the next poll. Only a
+    YottaDB-level failure mid-walk can raise, and the main loop catches it.
+    """
+    head_v = yottadb.get(SEQ_GLOBAL, ())
+    head = int(head_v) if head_v is not None else 0
+    applied = cur = get_checkpoint()
+    for seq in range(cur + 1, head + 1):
+        rec = yottadb.get(CHANGELOG_GLOBAL, (str(seq),))
+        if rec is None:
+            continue  # abort-gap: seq skipped by an aborted transaction
+        try:
+            parts = rec.decode("utf-8").split(",", 3)
+            if len(parts) != 4:
+                raise ValueError("expected 4 fields, got %d" % len(parts))
+            family, node_id, _action, _asof = parts
+        except (ValueError, UnicodeDecodeError) as exc:
+            log.error("seq %d unparseable (%s: %r); holding checkpoint at %d",
+                      seq, exc, rec, applied)
+            break
+        if family == FAMILY:
+            try:
+                _project_mesh(node_id)
+            except Exception:
+                log.exception("projection failed at seq %d (id %s); "
+                              "holding checkpoint at %d", seq, node_id, applied)
+                break
+        # Unknown families: skipped by design (late projections backfill
+        # via rebuild-from-globals, not replay).
+        applied = seq
+    if applied != cur:
+        advance_checkpoint(applied)
+    return applied
+
+
+def main() -> int:
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s %(levelname)s %(message)s",
+        stream=sys.stdout,
+    )
+    signal.signal(signal.SIGTERM, _stop)
+    signal.signal(signal.SIGINT, _stop)
+    log.info("ils-sync start: checkpoint=%d poll=%.1fs",
+             get_checkpoint(), POLL_SECONDS)
+    while _run:
+        try:
+            checkpoint = sync_pass()
+            head_v = yottadb.get(SEQ_GLOBAL, ())
+            head = int(head_v) if head_v is not None else 0
+            log.info("sync: checkpoint=%d head=%d lag=%d",
+                     checkpoint, head, head - checkpoint)
+        except Exception:
+            log.exception("sync pass failed; will retry")
+        # Interruptible sleep so SIGTERM stops the daemon promptly.
+        for _ in range(max(1, int(POLL_SECONDS * 10))):
+            if not _run:
+                break
+            time.sleep(0.1)
+    log.info("ils-sync stop at checkpoint %d", get_checkpoint())
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
