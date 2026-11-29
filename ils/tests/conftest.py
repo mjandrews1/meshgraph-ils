@@ -9,42 +9,80 @@ Route-boundary honesty (design decision, Nov 27 2026): tests reach staff
 surfaces FROM the tailnet and public routes VIA Caddy, exactly as real
 clients do. Phase 2+ route tests take their base URL from OPAC_URL and
 should be pointed accordingly, never at a bypass path.
+
+Env resolution (found live Nov 29 2026): the previous fixtures sourced
+/opt/yottadb/ydb_env_set, but /opt/yottadb never existed on the guest -
+ydbinstall put r2.04 at /usr/local/lib/yottadb/r204 - and ydb_env_set
+itself hardcodes /opt/yottadb/current (realpath check), so it cannot be
+sourced against the guest tree either. The env is therefore built here
+explicitly: installdir resolved by probing known paths (same set as
+20-yottadb.sh), and ydb_routines including the installdir, because
+TRIGGER WRITERS fail closed with ZLINKFILE FILENOTFND without it
+(live-verified: the write aborts and ^zchgSeq does not move).
 """
+import glob
 import os
 import subprocess
 
 import pytest
 
-YDB_ENV_SET = "/opt/yottadb/ydb_env_set"
+ILS_GBLDIR = os.environ.get("ILS_GBLDIR", "/var/lib/yottadb/ols/ils.gld")
 
 
-def _bash_with_ydb_env(script, timeout=60):
-    """Run a bash snippet with the YottaDB environment sourced."""
-    cmd = f"source {YDB_ENV_SET} >/dev/null 2>&1 && {script}"
-    return subprocess.run(
-        ["bash", "-c", cmd], capture_output=True, text=True, timeout=timeout
+def _ydb_dist():
+    """Probe known installdir paths; None when this is not an ils guest."""
+    candidates = (
+        sorted(glob.glob("/usr/local/lib/yottadb/*"), reverse=True)
+        + sorted(glob.glob("/usr/lib/yottadb/*"), reverse=True)
+        + ["/opt/yottadb/current"]
     )
+    for d in candidates:
+        if os.path.isfile(os.path.join(d, "ydb")) and os.path.isfile(
+            os.path.join(d, "mumps")
+        ):
+            return d
+    return None
 
 
 @pytest.fixture(scope="session")
 def ydb_env():
-    """Env with YottaDB variables, sourced from ydb_env_set."""
-    if not os.path.exists(YDB_ENV_SET):
-        pytest.skip("ydb_env_set not present - not an ils guest")
-    return {"YDB_ENV_SET": YDB_ENV_SET}
+    """Env dict with the YottaDB variables set explicitly (see header)."""
+    d = _ydb_dist()
+    if d is None:
+        pytest.skip("ydb installdir not found - not an ils guest")
+    if not os.path.exists(ILS_GBLDIR):
+        pytest.skip(f"gld not present at {ILS_GBLDIR} - not an ils guest")
+    env = dict(os.environ)
+    env.update(
+        {
+            "ydb_dist": d,
+            "ydb_gbldir": ILS_GBLDIR,
+            "ydb_routines": f"{d} {d}/utf8 .",
+        }
+    )
+    return env
 
 
 @pytest.fixture
 def mumps(ydb_env):
-    """Run M code through mumps -direct; returns a CompletedProcess."""
+    """Run M code through mumps -direct; returns a CompletedProcess.
+
+    Note (live-verified Nov 29 2026): mumps -direct CONTINUES at the next
+    line after an in-session error and exits 0, so returncode is not
+    evidence of success; assert on stdout content instead.
+    """
+    mumps_bin = os.path.join(ydb_env["ydb_dist"], "mumps")
+
     def _run(code, timeout=120):
-        heredoc = (
-            f"source {YDB_ENV_SET} >/dev/null 2>&1 && "
-            f"$ydb_dist/mumps -direct <<'MEOF'\n{code}\nMEOF"
-        )
         return subprocess.run(
-            ["bash", "-c", heredoc], capture_output=True, text=True, timeout=timeout
+            [mumps_bin, "-direct"],
+            input=code,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            env=ydb_env,
         )
+
     return _run
 
 

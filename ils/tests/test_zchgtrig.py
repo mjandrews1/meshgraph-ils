@@ -12,18 +12,17 @@ import pytest
 
 pytestmark = pytest.mark.phase1
 
-YDB_ENV_SET = "/opt/yottadb/ydb_env_set"
 INSTALL_REAL = "/opt/meshgraph-ils/ils/m/install_zchgtrig.sh"
 
-# TODO-verify (carried from install_zchgtrig.sh): trigger-file section syntax
-# (command vs command:pri, label and OPTIONS strings) against the YottaDB
-# trigger documentation on provisioning day.
+# Broken-trigger fixture, modern trigger-file syntax (live-verified
+# against YottaDB r2.04/r2.06, Nov 29 2026; the old draft's TRIGGER CMD /
+# OPTIONS / GLOBALS block predates the named-def format and never loaded).
+# Same signature as the real ilszce2 def but a different name: both defs
+# fire inside the same implicit transaction, ZCHGTRB divides 1/0 (DIVZERO),
+# the transaction rolls back, and the WRITE ITSELF fails (drafts 7.2).
 BROKEN_TRG = (
-    "+#CREATE\n"
-    "TRIGGER CMD: ZCHGTRB^ZCHGTRB\n"
-    "COMMENTS: deliberately broken trigger - negative test fixture only\n"
-    "OPTIONS: \"before\"\n"
-    "GLOBALS: ^entity\n"
+    "+^entity(family=:,id=:) -commands=S,K -name=ilszcbroken "
+    '-xecute="do ZCHGTRB^ZCHGTRB"\n'
 )
 
 
@@ -56,34 +55,38 @@ def test_one_write_one_record_no_double_logging(mumps):
 
 @pytest.mark.destructive
 def test_trigger_failure_is_atomic_fail_closed(mumps, scratch_ok):
-    """Drafts 7.2: a hanging/erroring trigger must abort the WRITE itself.
+    """Drafts 7.2: a broken trigger must abort the WRITE itself.
 
-    - install ZCHGTRB (broken) on ^entity
+    - install ZCHGTRB (broken) alongside the real triggers on ^entity
     - the write must fail; the node must NOT exist; ^zchgSeq unchanged
-    - reinstall the real trigger; the positive smoke passes again
+    - remove the broken trigger by name; reinstall the real trigger
+      set; the positive smoke passes again
+
+    Evidence note (live-verified Nov 29 2026): mumps -direct CONTINUES at
+    the next line after a trigger error and exits 0, so returncode is NOT
+    evidence; $DATA=0 plus an unchanged ^zchgSeq is the fail-closed proof.
     """
     if mumps("write $L($T(^ZCHGTRB)),!").stdout.strip() == "0":
         pytest.skip("ZCHGTRB (broken-trigger fixture routine) not installed")
 
     with open("/tmp/ilstrig-broken.trg", "w") as f:
         f.write(BROKEN_TRG)
-    p = subprocess.run(
-        ["bash", "-c",
-         f"source {YDB_ENV_SET} >/dev/null 2>&1 && "
-         "$ydb_dist/mumps -run ZTRIGGER /tmp/ilstrig-broken.trg"],
-        capture_output=True, text=True, timeout=120,
+    # $ZTRIGGER("file",path) loads and returns 1 on success.
+    p = mumps('write $ZTRIGGER("file","/tmp/ilstrig-broken.trg"),!')
+    assert p.stdout.strip() == "1", (
+        f"broken trigger did not load: stdout={p.stdout!r} stderr={p.stderr!r}"
     )
-    # TODO-verify: ZTRIGGER exit conventions; tolerate nonzero with output
-    # only if the trigger is observably installed (checked via behavior).
 
     before = _seq(mumps)
-    p = mumps('set ^entity("mesh","NEGTEST")="x"')
-    assert p.returncode != 0, "write with broken trigger unexpectedly succeeded"
+    mumps('set ^entity("mesh","NEGTEST")="x"')
     data = mumps('write $D(^entity("mesh","NEGTEST")),!').stdout.strip()
     assert data == "0", f"node exists despite aborted transaction: $D={data}"
     assert _seq(mumps) == before, "^zchgSeq moved on an aborted write"
 
-    # Restore the real trigger, then prove the positive path again.
+    # Remove the broken def by name, then reinstall the real set and
+    # prove the positive path again.
+    p = mumps('write $ZTRIGGER("item","-ilszcbroken"),!')
+    assert p.stdout.strip() == "1", f"broken trigger did not delete: {p.stdout!r}"
     if not os.path.exists(INSTALL_REAL):
         pytest.fail(
             f"cannot reinstall real trigger: {INSTALL_REAL} missing - "
