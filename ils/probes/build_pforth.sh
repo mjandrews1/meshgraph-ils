@@ -84,21 +84,39 @@ cp "$PFORTH_DIR/fth/pforth_standalone" "$BUILD_OUT/pforth_standalone"
 echo "binary: $BUILD_OUT/pforth_standalone"
 
 # Self-verify: a real read-only round trip against the live (empty)
-# entity region. YDB.NEXT with no subscript = $O(^entity("")) - first
-# subscript or a clean empty result, never an error on a healthy region.
-# Exit-code contract (found live, attempt 3): the probe file does NOT end
-# with BYE - a BYE thrown from inside an included source file unwinds
-# through the include machinery and the process exit code becomes
-# (THROW_BYE & 0xff) = 0, MASKING the verdict (SMOKE-FAIL printed yet the
-# build script read success). The clean EOF exit is the path that returns
-# BYE-CODE (pForth's own mkdicdat.fth terminates by EOF, never BYE);
-# stdin </dev/null guarantees it even from an interactive terminal.
+# entity region. Semantics verified against real r2.04 with live data
+# (sandbox, Nov 29 2026):
+#   - The varname MUST carry the caret: "^entity" is the global; a bare
+#     "entity" is a LOCAL and never touches the region (the pre-Nov-29
+#     smoke/probe read a local and proved nothing about the database).
+#   - YDB.DATA on a healthy region returns a datacode (>= 0), 0 for an
+#     undefined node: negative status is the only failure mode.
+#   - YDB.NEXT ($O(^entity(""))) returns 0 with the first subscript when
+#     data exists, and NODEEND (-151027922) at the end of the walk -
+#     which is exactly what an EMPTY healthy region yields. NODEEND is
+#     NOT an error; treating any nonzero as failure is what made every
+#     live smoke print SMOKE-FAIL (attempts 4-5) while the binary was
+#     healthy.
+# Exit-code contract (found live, attempt 4): the probe file does NOT
+# end with BYE - a BYE thrown from inside an included source file
+# unwinds through the include machinery and the process exit code
+# becomes (THROW_BYE & 0xff) = 0, MASKING the verdict. The clean EOF
+# exit is the path that returns BYE-CODE; stdin </dev/null guarantees
+# it even from an interactive terminal.
 export ydb_dist="$d" ydb_gbldir=/var/lib/yottadb/ols/ils.gld
 cat > /tmp/pforth-smoke.4th << 'EOF'
+-151027922 constant YDB.NODEEND
 : smoke
-    s" entity" s" " YDB.NEXT
-    IF  ." SMOKE-FAIL" CR  -1 BYE-CODE !
-    THEN ." SMOKE-OK" CR
+    s" ^entity" 0 0 YDB.DATA 0<
+    IF  ." SMOKE-FAIL data-status-negative" CR  -1 BYE-CODE !
+    ELSE
+        s" ^entity" 0 0 YDB.NEXT
+        dup 0=      IF  drop ." SMOKE-OK first-subscript" CR
+        ELSE dup YDB.NODEEND =
+                     IF  drop ." SMOKE-OK empty-walk-end" CR
+        ELSE ." SMOKE-FAIL next-status " . CR  -1 BYE-CODE !
+        THEN THEN
+    THEN
 ;
 smoke
 EOF

@@ -20,23 +20,36 @@
 **
 **   YDB.GET        ( nameAddr nameLen subAddr subLen -- status )
 **       Value of ^name[sub] into the result buffer. status 0 = ok, read
-**       the value via YDB.BUF/YDB.BUFLEN; negative = YottaDB error
-**       (e.g. GVUNDEF on an undefined node).
+**       the value via YDB.BUF/YDB.BUFLEN; negative = YottaDB error.
+**       An undefined node is NOT an empty value: GET returns GVUNDEF
+**       (global) / LVUNDEF (local). Probe with DATA first, or expect
+**       those codes. (Verified against real r2.04, sandbox Nov 29.)
 **   YDB.DATA       ( nameAddr nameLen subAddr subLen -- datacode|status )
 **       ydb_data_s: 0 undef, 1 value-no-descendants, 10 no-value-desc,
 **       11 value+desc; negative on error. datacodes are >= 0 so the two
-**       return kinds cannot collide.
+**       return kinds cannot collide. DATA is the healthy-node probe:
+**       status is always 0 on a healthy region, even for undefined
+**       nodes.
 **   YDB.NEXT       ( nameAddr nameLen subAddr subLen -- status )
-**       $ORDER forward: the subscript after ^name[sub] into the result
-**       buffer (BUFLEN 0 = none). subLen 0 = the $O(^name("")) form
-**       (one empty starting subscript - a bare zero-subscript call is
-**       not a legal $ORDER and errors; found live, attempt 3).
+**       $ORDER forward. status 0 = next subscript found (BUFLEN > 0);
+**       NODEEND (-151027922) = end of walk (BUFLEN 0) - NOT an error,
+**       it is the healthy empty-region result; other negative = error.
+**       subLen 0 = the $O(^name("")) form (one empty starting
+**       subscript). A bare zero-subscript call is NOT a walk start:
+**       it returns NODEEND immediately, even when data exists, so
+**       probes must pass subLen 0 (empty-sub form) to start a walk.
+**       (Verified: 0-sub vs empty-sub vs data-present, sandbox Nov 29.)
 **   YDB.PREV       ( nameAddr nameLen subAddr subLen -- status )
-**       $ORDER backward, same conventions.
+**       $ORDER backward, same conventions (NODEEND at walk start).
 **   YDB.NODE.NEXT  ( nameAddr nameLen subAddr subLen -- status )
-**       $QUERY forward, first level documented: the first subscript of
-**       the next existing node into the result buffer (BUFLEN 0 = end).
-**       Deeper subscripts land in scratch buffers, not the result area.
+**       $QUERY forward: the first subscript of the next existing node
+**       into the result buffer (BUFLEN 0 = end). Deeper subscripts
+**       land in scratch buffers, not the result area. CAVEAT found
+**       live in sandbox (Nov 29): ret_subs_used is input AND output -
+**       on input it is the ret_subsarray DIMENSION, and the engine
+**       fails with INSUFFSUBS as soon as the next node has more
+**       subscripts than that value; this wrapper pre-sets it to
+**       YDB_MAX_SUBS. status 0 = node found; NODEEND = end of walk.
 **   YDB.BUF        ( -- addr )   result buffer address
 **   YDB.BUFLEN     ( -- len )    result bytes used by the last call
 **
@@ -127,9 +140,10 @@ static cell_t IlsData( cell_t NameAddr, cell_t NameLen, cell_t SubAddr, cell_t S
 }
 
 /* Like ils_setup, but for the $ORDER walk words: subLen 0 becomes ONE
- * EMPTY subscript, the M form $O(^name("")) - ydb_subscript_next_s with
- * zero subscripts is not a legal $ORDER call and returns an error
- * (found live: SMOKE-FAIL on an empty, healthy region, attempt 3).
+ * EMPTY subscript, the M form $O(^name("")) - the only form that walks
+ * level 1. A bare 0-subscript call is not an error but is not a walk
+ * start either: it returns NODEEND immediately even when data exists
+ * (verified with live data, sandbox Nov 29 2026).
  * $QUERY (YDB.NODE.NEXT) keeps subs_used 0 = $Q(^name), which IS legal. */
 static char ils_empty_sub[1];
 
@@ -187,8 +201,12 @@ static cell_t IlsSubPrev( cell_t NameAddr, cell_t NameLen, cell_t SubAddr, cell_
 static cell_t IlsNodeNext( cell_t NameAddr, cell_t NameLen, cell_t SubAddr, cell_t SubLen )
 {
     ydb_buffer_t varname, sub[1], retsubs[YDB_MAX_SUBS];
+    /* INPUT as well as output: the engine reads ret_subs_used as the
+     * ret_subsarray dimension on entry (INSUFFSUBS if the next node
+     * needs more subscripts than that; found live with data present,
+     * sandbox Nov 29 2026) and overwrites it with the actual count. */
+    int ret_subs_used = YDB_MAX_SUBS;
     int subs_used;
-    int ret_subs_used = 0;
     int i;
     int status;
 
