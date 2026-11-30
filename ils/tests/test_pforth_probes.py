@@ -34,45 +34,54 @@ tree e5617638):
   (rc 0, proven live by the watch test). Interactive stdin remains for
   humans at a tty, who type `bye` and never send EOF mid-line.
 - THE OUTER INTERPRETER AND `word` SHARE ONE SCRATCH BUFFER, SO
-  INTERPRET-MODE `bl word X find` NEVER MEASURES X (closed live Nov 30
-  round-3, grounded in the pinned tree): ffWord/ffLWord parse into the
-  single global gScratch (csrc/pf_words.c Word(), gScratch writes at
-  pf_words.c:228-240, `return &gScratch[0]`), and the outer
-  interpreter ffInterpret tokenizes EVERY subsequent word through the
-  SAME buffer (csrc/pfcompil.c:838 `theWord = ffLWord( BLANK )`). By
-  the time find runs, gScratch holds the literal token "find", so find
-  resolves "find" ITSELF: observed live as `bl word ZZZNOPE find . cr`
-  printing -1 (the FOUND-normal flag of "find") with rc 0, and this is
-  also why the round-2 dictionary probe reported YDB.SET as resolving -
-  its find measured "find", never YDB.SET, so the round-2 YES was an
-  ELSE branch behind an already-invalid lookup. Probes therefore hand
-  find a COUNTED string at PAD: single interpret-mode s" is pad-backed
-  and stores the counted form (fth/system.fth:670 `... parse pad place
-  pad count THEN`), the outer loop never touches pad, so `s" X" drop
-  find` reads the real name. (Consecutive s" calls still alias at pad -
-  bullet below - so exactly ONE s" per line here.)
-- THE RESIDUAL INTERPRET-MODE IF QUESTION (open, optional record
-  probe, moot for this suite): fth/system.fth IF is compile-only by
-  ?COMP (:250-266: `state @ 0= err_executing ?error`, ERR_EXECUTING
-  -14, ID_ERRORQ_P throws on flag), so an interpret-mode IF should
-  throw and abort the include (rc-242-class) - yet the round-2 probe
-  recorded YES in stdout with rc 0. Whether the built binary's
-  interpret-mode IF throws or gates is NOT resolved by anything observed
-  so far; the discriminating probe is recorded in the design log. The
-  tests depend on interpret-mode control flow NOWHERE, so both answers
-  leave this suite valid.
-- pForth CONTROL-FLOW WORDS COMPILE FOR REAL inside colon definitions
-  (the watch.4th production pattern; smoke test below), where S" also
-  compiles (S") plus a DICTIONARY string (system.fth:672) - which is
-  exactly why watch.4th's two-string pattern works live.
-- S" IN INTERPRET MODE IS PAD-BACKED (fth/system.fth:670): CONSECUTIVE
-  S" CALLS ALIAS EACH OTHER AT PAD. The smoke's interpret-mode line
-  `s" ^syncState" s" mesh" YDB.GET` handed YDB.GET a name built from
-  the overlapped pad bytes, so the read errored and the line printed
-  nothing (observed live Nov 30; also why the second assert saw no
-  CKPT at all). Inside a colon definition S" compiles (S") plus a
-  DICTIONARY string (system.fth:672), so the two strings coexist.
+  INTERPRET-MODE `bl word X find` NEVER MEASURES X (observed live Nov
+  30 round-3, grounded in the pinned tree): ffWord/ffLWord parse into
+  the single global gScratch (csrc/pf_words.c Word(), writes at
+  pf_words.c:228-240), and the outer interpreter ffInterpret
+  tokenizes EVERY subsequent word through the SAME buffer
+  (csrc/pfcompil.c:838 `theWord = ffLWord( BLANK )`). By the time find
+  runs, gScratch holds the literal token "find", so find resolves
+  "find" ITSELF: observed live as `bl word ZZZNOPE find . cr` printing
+  -1 with rc 0, and this is also why the round-2 dictionary probe
+  reported YDB.SET as resolving - its find measured "find", never
+  YDB.SET, so the round-2 YES was an ELSE branch behind an
+  already-invalid lookup. A pad-based counted string was the second
+  attempt and ALSO failed on the binary (next bullet) - the dictionary
+  probe now uses ' (tick), which parses and finds atomically inside
+  one C primitive (see _word_resolves).
+- THE BUILT BINARY'S FORTH-LEVEL WORDS DIFFER FROM THE PINNED TREE
+  e5617638 (TWO live proofs, Nov 30 round-4): (1) the ifprobe ran the
+  old interpret-mode idiom verbatim and IF GATED - output
+  PROBE-START/YES/DONE with rc 0 - while the tree's system.fth IF is
+  ?COMP-guarded for interpret mode (:250-266 `state @ 0=
+  err_executing ?error`, ERR_EXECUTING -14, ID_ERRORQ_P throws on
+  flag) and a throw aborts the line in ffInterpret, so YES could never
+  print; (2) `s" YDB.GET" drop find . cr` printed 0 (absent) for a
+  word the smoke test had just proved COMPILED IN during the same
+  session, so the string find saw was not "YDB.GET" - most consistent
+  with the binary's interpret-mode S" handing out an address into the
+  input line (its count byte would be the space after the closing
+  quote), not the pad counted string the tree's system.fth:670 builds.
+  The C level MATCHES the tree (the gScratch clobber reproduced
+  exactly), so the discrepancy is in the FORTH-level dictionary the
+  build froze, not the C sources; no checked-in pfdicdat exists at
+  e5617638 to blame, so the build's source provenance is a queued
+  record probe (rev-parse the guest's build tree). CONSEQUENCE: this
+  suite's interpret-mode surface is ONLY the C-primitive tick; every
+  FORTH-level pattern is definition-wrapped (the watch.4th production
+  pattern), which is live-proven and immune to all of the above.
+- CONSECUTIVE INTERPRET-MODE S" STRINGS ALIAS EACH OTHER (observed
+  live Nov 30: the smoke's two-s" line handed YDB.GET a name built
+  from overlapped string storage and printed nothing; the tree-level
+  "pad" attribution is unverified on this binary per the previous
+  bullet - the aliasing observation stands regardless). Inside a colon
+  definition S" compiles (S") plus a DICTIONARY string
+  (system.fth:672 per the tree), so the two strings coexist - exactly
+  why watch.4th's and the smoke's identical patterns work live.
   Probes that need two strings at once must be definition-wrapped.
+- pForth CONTROL-FLOW WORDS COMPILE FOR REAL inside colon definitions
+  (the watch.4th production pattern; smoke test below), where IF/THEN
+  and S" both compile - live-proven by the passing smoke.
 - M NAMES HAVE SYNTAX: an earlier draft's absent-global probe
   "^ILSTEST-absent" contains a hyphen, which is not a legal M
   identifier - live Nov 30, YDB.GET returned -151027762, and ZMESSAGE
@@ -82,9 +91,11 @@ tree e5617638):
 - Prometheus textfile metric lines are `key value` with NO third token;
   `# HELP`/`# TYPE` comment lines are part of the format.
 - find leaves ( xt flag ) when found (flag -1 normal, 1 immediate) and
-  ( c-addr 0 ) when absent (csrc/pf_inner.c ID_FIND + pfcompil.c
-  ffFind/ffFindNFA, case-insensitive ffCompareTextCaseN); `.` prints
-  that flag raw from the top of the stack.
+  ( c-addr 0 ) when absent, per the pinned tree (csrc/pf_inner.c
+  ID_FIND + pfcompil.c ffFind/ffFindNFA, case-insensitive
+  ffCompareTextCaseN) - but note the only flag ever OBSERVED live is
+  the -1 of the clobbered "find" lookup; the dictionary probe no
+  longer reads find's flag, it uses tick's found/absent behavior.
 """
 import os
 import re
@@ -142,6 +153,31 @@ def _run_pforth_file(pforth_bin, script, env=None):
     return out.stdout
 
 
+def _run_pforth_file_rc(pforth_bin, script, env=None):
+    """File-mode run WITHOUT the rc==0 verdict; returns (rc, stdout, stderr).
+
+    Only the tick probes use this: an ABSENT word makes ' throw
+    (ERR "' could not find" + M_THROW(-13), csrc/pf_inner.c ID_TICK),
+    and an aborted include's exit rc is not part of any observed
+    contract. Everything else keeps the rc==0 BYE-CODE verdict via
+    _run_pforth_file.
+    """
+    with tempfile.NamedTemporaryFile(
+        "w", suffix=".4th", prefix="ilstest-", delete=False
+    ) as f:
+        f.write(script)
+        path = f.name
+    try:
+        out = subprocess.run(
+            [pforth_bin, "-q", path],
+            capture_output=True, text=True, timeout=120,
+            stdin=subprocess.DEVNULL, env=env,
+        )
+    finally:
+        os.unlink(path)
+    return out.returncode, out.stdout, out.stderr
+
+
 def test_watch_4th_emits_contract_lines(pforth_bin, ydb_env):
     """Probe output is parseable textfile format with the full key set.
 
@@ -173,49 +209,64 @@ def test_watch_4th_emits_contract_lines(pforth_bin, ydb_env):
         assert key in keys, f"missing probe key: {key}"
 
 
-def _find_flag(pforth_bin, word):
-    """find's raw flag for WORD, as a printed integer.
+def _word_resolves(pforth_bin, word):
+    """Does WORD resolve in the dictionary? Probed with ' (tick).
 
-    `s" WORD" drop find . cr`: the counted string lives at PAD, never
-    in gScratch. The `bl word X find` idiom is BROKEN in interpret mode
-    (module header: the outer interpreter's own tokenization clobbers
-    gScratch with the literal token "find" before find runs, so find
-    resolves "find" itself - flag -1, observed live Nov 30 round-3 as
-    ZZZNOPE printing -1, and the same clobber made the round-2 probe
-    report YDB.SET as resolving). Single interpret-mode s" stores the
-    COUNTED name at pad (system.fth:670 parse pad place), the outer
-    loop never touches pad, so find reads the real name: -1 found
-    (normal), 1 found (immediate), 0 absent.
+    `' WORD . cr`. Tick is C-LEVEL and ATOMIC: ID_TICK
+    (csrc/pf_inner.c:1852) parses the next token into gScratch and
+    calls ffFind in the SAME primitive, so the outer interpreter never
+    tokenizes in between - immune to both probe hazards observed live
+    Nov 30 (module header): the gScratch clobber of `bl word X find`,
+    and the binary's interpret-mode S", which does not hand find the
+    expected counted string (`s" YDB.GET" drop find` printed 0 for a
+    word the smoke had just proved compiled in). Found: tick leaves
+    the xt and `.` prints it - exactly one integer line. Absent: ERR
+    "' could not find" + M_THROW(-13) aborts the line; "could not
+    find" appears in the output. Anything else is a NAMED probe
+    failure with full output in the message, never a silent verdict.
     """
-    script = 's" %s" drop find . cr\n' % word
-    stdout = _run_pforth_file(pforth_bin, script)
+    script = "' %s . cr\n" % word
+    rc, stdout, stderr = _run_pforth_file_rc(pforth_bin, script)
+    text = stdout + "\n" + stderr
     lines = [l.strip() for l in stdout.splitlines() if l.strip()]
-    assert len(lines) == 1, f"expected one flag line for {word}: {stdout!r}"
-    try:
-        return int(lines[0])
-    except ValueError:
-        raise AssertionError(f"find flag for {word} not an integer: {stdout!r}")
+    intlines = [l for l in lines if re.fullmatch(r"-?\d+", l)]
+    if "could not find" in text:
+        assert not intlines, (
+            f"tick probe for {word} both printed a number and reported "
+            f"not-found: rc={rc} stdout={stdout!r} stderr={stderr!r}"
+        )
+        return False
+    assert len(intlines) == 1, (
+        f"tick probe for {word} did not print exactly one integer: "
+        f"rc={rc} stdout={stdout!r} stderr={stderr!r}"
+    )
+    return True
 
 
 def test_no_write_binding_exists(pforth_bin):
     """Read-only by construction: YDB.SET must NOT resolve in the dictionary.
 
-    Honesty control FIRST: a KNOWN-absent word must print flag 0, or
+    Honesty control FIRST: a KNOWN-absent word must NOT resolve, or
     this probe itself is broken and must not be trusted (it names the
-    real problem instead of lying). Positive control: YDB.GET must
-    resolve (pforth_custom.c compiles it at boot; if the extension
-    mechanism ever silently drops words, build_pforth.sh must fail
-    loudly rather than omit them).
+    real problem instead of lying). Note the SYMMETRIC trap: a probe
+    that never finds ANYTHING passes the honesty control vacuously -
+    which is exactly why the positive control exists; live Nov 30 the
+    pad-string probe printed 0 for YDB.GET (proven in-dictionary by the
+    smoke in the same session) and the positive control caught it
+    before any verdict was trusted.
+    Positive control: YDB.GET must resolve (pforth_custom.c compiles
+    it at boot; if the extension mechanism ever silently drops words,
+    build_pforth.sh must fail loudly rather than omit them).
     """
-    assert _find_flag(pforth_bin, "ZZZNOPE") == 0, (
-        "find reports KNOWN-ABSENT word ZZZNOPE as present - the "
+    assert not _word_resolves(pforth_bin, "ZZZNOPE"), (
+        "tick reports KNOWN-ABSENT word ZZZNOPE as present - the "
         "dictionary probe is lying; fix the probe before trusting it"
     )
-    assert _find_flag(pforth_bin, "YDB.GET") != 0, (
+    assert _word_resolves(pforth_bin, "YDB.GET"), (
         "YDB.GET does not resolve - custom words did not compile in "
         "(build_pforth.sh must fail loudly rather than omit words)"
     )
-    assert _find_flag(pforth_bin, "YDB.SET") == 0, (
+    assert not _word_resolves(pforth_bin, "YDB.SET"), (
         "YDB.SET RESOLVES in the probe dictionary - a write binding exists; "
         "read-only-by-construction is violated"
     )
@@ -227,14 +278,15 @@ def test_pforth_repl_smoke(pforth_bin, ydb_env):
 
     The body is wrapped in a colon definition - the watch.4th
     production pattern - for two grounded reasons (module header):
-    interpret-mode S" strings alias at PAD (two simultaneous strings
-    are impossible unwrapped), and interpret-mode IF/THEN is not a
-    reliable surface. Inside the definition both strings live in the
-    dictionary and the conditionals compile for real. An absent global
-    is NOT a value: YDB.GET returns status GVUNDEF with an empty result
-    buffer (the pforth_custom.c ABI); a real one returns 0 with the
-    value bytes in YDB.BUF/YDB.BUFLEN. Absent-global probes must use a
-    LEGAL M name (hyphens are not legal; INVVARNAME, module header).
+    interpret-mode S" strings alias (two simultaneous strings are
+    impossible unwrapped), and interpret-mode control flow is not a
+    reliable surface on this binary. Inside the definition both
+    strings live in the dictionary and the conditionals compile for
+    real. An absent global is NOT a value: YDB.GET returns status
+    GVUNDEF with an empty result buffer (the pforth_custom.c ABI); a
+    real one returns 0 with the value bytes in YDB.BUF/YDB.BUFLEN.
+    Absent-global probes must use a LEGAL M name (hyphens are not
+    legal; INVVARNAME, module header).
     """
     script = (
         ": ilssmoke\n"
