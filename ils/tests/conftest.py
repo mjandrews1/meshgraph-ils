@@ -19,6 +19,15 @@ explicitly: installdir resolved by probing known paths (same set as
 20-yottadb.sh), and ydb_routines including the installdir, because
 TRIGGER WRITERS fail closed with ZLINKFILE FILENOTFND without it
 (live-verified: the write aborts and ^zchgSeq does not move).
+
+In-process env (found live Nov 30 2026, round-3 of the suite): ydb_env
+hands the vars to SUBPROCESSES only; the in-process yottadb binding
+(the ydb fixture) reads the real environment at call time, so the plain
+suite invocation failed both checkpoint tests with
+%YDB-E-ZGBLDIRUNDEF - earlier full-suite runs passed only because they
+were invoked with an env-prefixed command line. The session autouse
+fixture below sets the same three vars in os.environ on any ils guest,
+which makes the suite self-contained under the plain invocation.
 """
 import glob
 import os
@@ -43,6 +52,23 @@ def _ydb_dist():
         ):
             return d
     return None
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _ydb_process_env():
+    """Put the YottaDB env vars into THIS process's environment.
+
+    Same values as ydb_env, but applied to os.environ so the in-process
+    yottadb binding (the ydb fixture) sees them at call time, not just
+    subprocesses. Deliberately a NO-OP (never a skip) on a machine that
+    is not an ils guest: an autouse fixture must not skip the session.
+    """
+    d = _ydb_dist()
+    if d is None or not os.path.exists(ILS_GBLDIR):
+        return
+    os.environ["ydb_dist"] = d
+    os.environ["ydb_gbldir"] = ILS_GBLDIR
+    os.environ["ydb_routines"] = f"{d} {d}/utf8 ."
 
 
 @pytest.fixture(scope="session")
@@ -97,7 +123,13 @@ def mumps(ydb_env):
 
 @pytest.fixture(scope="session")
 def ydb():
-    """YottaDB Python binding (system of record)."""
+    """YottaDB Python binding (system of record).
+
+    The binding reads ydb_dist/ydb_gbldir/ydb_routines from the real
+    process environment at call time; _ydb_process_env (session
+    autouse) sets them on any ils guest so the plain suite invocation
+    works without an env-prefixed command line (see module header).
+    """
     try:
         import yottadb  # noqa: F401
     except ImportError:

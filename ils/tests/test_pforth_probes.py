@@ -33,27 +33,45 @@ tree e5617638):
   source FILE with stdin at EOF (DEVNULL) - clean EOF returns BYE-CODE
   (rc 0, proven live by the watch test). Interactive stdin remains for
   humans at a tty, who type `bye` and never send EOF mid-line.
-- pForth CONTROL-FLOW WORDS ARE COMPILE-ONLY (fth/system.fth: ?COMP
-  guards IF/ELSE/THEN at :250-266: `state @ 0= err_executing ?error`).
-  Raw interpret-mode control flow is NOT a reliable programming
-  surface: the first live run of an interpret-mode IF/ELSE dictionary
-  probe reported YES for YDB.SET even though no such word exists
-  (pforth_custom.c has no YDB.SET; CreateGlueToC list is the seven
-  read words), while rc stayed 0 - the exact mechanism of that false
-  YES is an open interpret-mode question recorded in the design log.
-  The tests therefore depend on interpret-mode control flow NOWHERE:
-  the dictionary probe prints find's raw flag as a number (no IF at
-  all), and the smoke wraps its body in a colon definition (the
-  watch.4th production pattern) where IF/THEN compile for real.
-- S" IN INTERPRET MODE IS PAD-BACKED (fth/system.fth:670:
-  `... ELSE [char] " parse pad place pad count THEN`): CONSECUTIVE S"
-  CALLS ALIAS EACH OTHER AT PAD. The smoke's interpret-mode line
+- THE OUTER INTERPRETER AND `word` SHARE ONE SCRATCH BUFFER, SO
+  INTERPRET-MODE `bl word X find` NEVER MEASURES X (closed live Nov 30
+  round-3, grounded in the pinned tree): ffWord/ffLWord parse into the
+  single global gScratch (csrc/pf_words.c Word(), gScratch writes at
+  pf_words.c:228-240, `return &gScratch[0]`), and the outer
+  interpreter ffInterpret tokenizes EVERY subsequent word through the
+  SAME buffer (csrc/pfcompil.c:838 `theWord = ffLWord( BLANK )`). By
+  the time find runs, gScratch holds the literal token "find", so find
+  resolves "find" ITSELF: observed live as `bl word ZZZNOPE find . cr`
+  printing -1 (the FOUND-normal flag of "find") with rc 0, and this is
+  also why the round-2 dictionary probe reported YDB.SET as resolving -
+  its find measured "find", never YDB.SET, so the round-2 YES was an
+  ELSE branch behind an already-invalid lookup. Probes therefore hand
+  find a COUNTED string at PAD: single interpret-mode s" is pad-backed
+  and stores the counted form (fth/system.fth:670 `... parse pad place
+  pad count THEN`), the outer loop never touches pad, so `s" X" drop
+  find` reads the real name. (Consecutive s" calls still alias at pad -
+  bullet below - so exactly ONE s" per line here.)
+- THE RESIDUAL INTERPRET-MODE IF QUESTION (open, optional record
+  probe, moot for this suite): fth/system.fth IF is compile-only by
+  ?COMP (:250-266: `state @ 0= err_executing ?error`, ERR_EXECUTING
+  -14, ID_ERRORQ_P throws on flag), so an interpret-mode IF should
+  throw and abort the include (rc-242-class) - yet the round-2 probe
+  recorded YES in stdout with rc 0. Whether the built binary's
+  interpret-mode IF throws or gates is NOT resolved by anything observed
+  so far; the discriminating probe is recorded in the design log. The
+  tests depend on interpret-mode control flow NOWHERE, so both answers
+  leave this suite valid.
+- pForth CONTROL-FLOW WORDS COMPILE FOR REAL inside colon definitions
+  (the watch.4th production pattern; smoke test below), where S" also
+  compiles (S") plus a DICTIONARY string (system.fth:672) - which is
+  exactly why watch.4th's two-string pattern works live.
+- S" IN INTERPRET MODE IS PAD-BACKED (fth/system.fth:670): CONSECUTIVE
+  S" CALLS ALIAS EACH OTHER AT PAD. The smoke's interpret-mode line
   `s" ^syncState" s" mesh" YDB.GET` handed YDB.GET a name built from
   the overlapped pad bytes, so the read errored and the line printed
   nothing (observed live Nov 30; also why the second assert saw no
   CKPT at all). Inside a colon definition S" compiles (S") plus a
-  DICTIONARY string (system.fth:672), so the two strings coexist -
-  which is exactly why watch.4th's identical pattern works live.
+  DICTIONARY string (system.fth:672), so the two strings coexist.
   Probes that need two strings at once must be definition-wrapped.
 - M NAMES HAVE SYNTAX: an earlier draft's absent-global probe
   "^ILSTEST-absent" contains a hyphen, which is not a legal M
@@ -64,8 +82,9 @@ tree e5617638):
 - Prometheus textfile metric lines are `key value` with NO third token;
   `# HELP`/`# TYPE` comment lines are part of the format.
 - find leaves ( xt flag ) when found (flag -1 normal, 1 immediate) and
-  ( c-addr 0 ) when absent (csrc/pf_inner.c ID_FIND + ffFindNFA exact
-  case-insensitive compare); `bl word X find .` prints that flag raw.
+  ( c-addr 0 ) when absent (csrc/pf_inner.c ID_FIND + pfcompil.c
+  ffFind/ffFindNFA, case-insensitive ffCompareTextCaseN); `.` prints
+  that flag raw from the top of the stack.
 """
 import os
 import re
@@ -157,12 +176,18 @@ def test_watch_4th_emits_contract_lines(pforth_bin, ydb_env):
 def _find_flag(pforth_bin, word):
     """find's raw flag for WORD, as a printed integer.
 
-    `bl word X find . cr`: NO control flow, NO pad (gScratch is parsed
-    and consumed on the same line), no interpret-mode ambiguity - the
-    only things this can get wrong are find itself or the word list.
-    flag: -1 found (normal), 1 found (immediate), 0 absent.
+    `s" WORD" drop find . cr`: the counted string lives at PAD, never
+    in gScratch. The `bl word X find` idiom is BROKEN in interpret mode
+    (module header: the outer interpreter's own tokenization clobbers
+    gScratch with the literal token "find" before find runs, so find
+    resolves "find" itself - flag -1, observed live Nov 30 round-3 as
+    ZZZNOPE printing -1, and the same clobber made the round-2 probe
+    report YDB.SET as resolving). Single interpret-mode s" stores the
+    COUNTED name at pad (system.fth:670 parse pad place), the outer
+    loop never touches pad, so find reads the real name: -1 found
+    (normal), 1 found (immediate), 0 absent.
     """
-    script = "bl word %s find . cr\n" % word
+    script = 's" %s" drop find . cr\n' % word
     stdout = _run_pforth_file(pforth_bin, script)
     lines = [l.strip() for l in stdout.splitlines() if l.strip()]
     assert len(lines) == 1, f"expected one flag line for {word}: {stdout!r}"

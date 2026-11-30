@@ -44,10 +44,24 @@ def test_checkpoint_never_regresses(daemon_mod, ydb):
 
 
 def test_checkpoint_advances(daemon_mod, ydb):
-    """A fresh writer (higher seq) does move the checkpoint forward."""
+    """A fresh writer (higher seq) does move the checkpoint forward.
+
+    Net-zero on production state (live lesson Nov 30 2026, round-2
+    fallout): a fence-legal restore is impossible - advance_checkpoint
+    (cur) is a stale write and the fence refuses it, so the old
+    "restore through the same path" line was a no-op and EVERY suite
+    run left ^syncState("mesh") one past the ^zchgSeq head; the daemon
+    would then silently skip the next real change record (the round-2
+    bump healed only because the zchgtrig tests' own kill record
+    superseded the skipped set before anything diverged). The restore
+    below deliberately BYPASSES the daemon fence with a raw set: it
+    reverts THIS TEST'S OWN artificial advance; it must never lower a
+    checkpoint the daemon advanced on real records.
+    """
     cur = int(ydb.get(name="^syncState", subsarray=("mesh",)) or 0)
     daemon_mod.advance_checkpoint(cur + 1)
     after = int(ydb.get(name="^syncState", subsarray=("mesh",)) or 0)
     assert after == cur + 1, f"checkpoint did not advance: {cur} -> {after}"
-    # Leave no drift behind: restore the pre-test value through the same path.
-    daemon_mod.advance_checkpoint(cur) if cur < after else None
+    ydb.set(name="^syncState", subsarray=("mesh",), value=str(cur))
+    restored = int(ydb.get(name="^syncState", subsarray=("mesh",)) or 0)
+    assert restored == cur, f"checkpoint not restored: {cur} -> {restored}"
