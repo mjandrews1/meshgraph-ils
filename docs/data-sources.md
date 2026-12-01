@@ -19,6 +19,21 @@ is self-contained.
   update files with new/revised/deleted citations), MeSH, Catalog Record
   Data.
 
+- PubMed via E-utilities (live-verified Dec 1 2026,
+  https://www.ncbi.nlm.nih.gov/books/NBK25499/): esearch retmax ceiling
+  is 9,999 and PubMed history retrieval is limited to the FIRST 9,999
+  records of a query (retstart > 9998 is a hard server error that comes
+  back as HTTP 200 with an <ERROR> body, not a non-200 status).
+  Arbitrary-size retrieval needs EDirect-style date-split batching,
+  which ils/load/pubmed_loader.py implements (recursive year-range
+  [pdat] buckets under the cap). Multi-date records (epub-ahead-of-
+  print vs ppub year) match more than one date bucket, so bucket
+  counts legitimately sum ABOVE the plain query count (MG: 18,878
+  summed vs 18,578 distinct) and the loader dedupes by PMID across
+  buckets. ~3 requests/second without an API key; efetch pages carry
+  ReferenceList subtrees that inflate them roughly 4x versus the
+  fields actually consumed.
+
 - MeSH downloads: https://www.nlm.nih.gov/databases/download/mesh.html
   XML, MARC 21, and RDF formats. MeSH RDF is posted daily (Mon-Fri);
   XML and MARC files are posted annually; the ASCII serialization was
