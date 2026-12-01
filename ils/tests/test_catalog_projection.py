@@ -225,13 +225,16 @@ def test_daemon_catalog_reconcile(tnt, ydb, daemon_mod):
         assert _prefix(tnt, MESHEDGE, WID) == [], "kill must empty the prefix"
         ydb.delete_tree("^entity", ("work", WID))
         daemon_mod._project_citation(WID)
-        assert tnt.select(CITATION, (WID,)) == [], (
+        # list(): the client Response is a Sequence, not a list, and
+        # Sequence defines no __eq__, so `Response == []` is always
+        # False even when empty.
+        assert list(tnt.select(CITATION, (WID,))) == [], (
             "killed work must not keep a citation tuple"
         )
         # Idempotence after the kills (a second reconcile is a no-op).
         daemon_mod._project_mesh_edge(WID)
         daemon_mod._project_citation(WID)
         assert _prefix(tnt, MESHEDGE, WID) == []
-        assert tnt.select(CITATION, (WID,)) == []
+        assert list(tnt.select(CITATION, (WID,))) == []
     finally:
         _cleanup(ydb, tnt)
