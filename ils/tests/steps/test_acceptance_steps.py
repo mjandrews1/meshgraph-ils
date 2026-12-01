@@ -133,8 +133,13 @@ import re
 import subprocess
 import sys
 
+# NOTE (live bite, Dec 1 2026): this steps module sits ONE level deeper
+# than ils/tests/test_rebuild_identity.py, so the repo root is FOUR
+# dirnames up from __file__ (three produced ils/ils/sync/rebuild.py and
+# the engine rebuild scenario failed with ENOENT on the live guest).
 _REBUILD = [sys.executable, os.path.join(
-    os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
+    os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(
+        os.path.abspath(__file__))))),
     "ils", "sync", "rebuild.py")]
 
 
@@ -255,9 +260,16 @@ def engine_serial_with_succession(engine_ctx, ydb):
             if len(parts) < 3 or parts[1] in ("", "unresolved"):
                 continue
             succ = parts[1]
+            # A resolved edge must name a DIFFERENT serial: live data
+            # carries self-succession edges (a record's 785 $x resolving
+            # to its own key, e.g. 0000-0671, live Dec 1 2026), which are
+            # not title changes; the scenario needs a real succession.
+            if succ == pred:
+                continue
             succ_title = _get(ydb, "^entity", ("serial", succ))
-            if succ_title and variants.get(pred):
-                found = (pred, seq, succ, succ_title, parts[2])
+            pred_title = _get(ydb, "^entity", ("serial", pred))
+            if succ_title and pred_title and variants.get(pred):
+                found = (pred, seq, succ, succ_title, parts[2], pred_title)
                 break
         if found:
             break
@@ -266,11 +278,11 @@ def engine_serial_with_succession(engine_ctx, ydb):
             "no resolved succession edge with a loaded successor and raw "
             "ISSN variants (run the serline load first)"
         )
-    pred, seq, succ, succ_title, edge_title = found
+    pred, seq, succ, succ_title, edge_title, pred_title = found
     engine_ctx.update(
         pred=pred, seq=seq, succ=succ, succ_title=succ_title,
         edge_title=edge_title, variants=variants[pred],
-        pred_title=_get(ydb, "^entity", ("serial", pred)),
+        pred_title=pred_title,
     )
 
 
