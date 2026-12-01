@@ -2,8 +2,9 @@
 ; Loaded by install_zchgtrig.sh via `mupip trigger -triggerfile=`.
 ;
 ; Depth contract: trigger signatures match the EXACT subscript depth of the
-; write, so each write matches exactly one line per command. ^entity writes
-; at depths 1-6 and ^mesh writes at depths 1-5 are logged; deeper writes or
+; write, so each write matches exactly one line per command. ^entity
+; writes at depths 1-6, ^mesh writes at depths 1-5, and ^meshEdge writes
+; at depths 1-3 are logged; deeper writes or
 ; writes to bare ^entity/^mesh are OUT of contract (loader discipline;
 ; the daemon reconciles from ^entity truth per record, and rebuild ==
 ; identity, so an unlogged shape cannot silently poison the projection -
@@ -24,3 +25,6 @@
 +^mesh(id=:,*,*) -commands=S,K,ZK -name=ilszcm3 -xecute="do MESH^ZCHGTRIG"
 +^mesh(id=:,*,*,*) -commands=S,K,ZK -name=ilszcm4 -xecute="do MESH^ZCHGTRIG"
 +^mesh(id=:,*,*,*,*) -commands=S,K,ZK -name=ilszcm5 -xecute="do MESH^ZCHGTRIG"
++^meshEdge(work=:) -commands=S,K,ZK -name=ilszme1 -xecute="do MED^ZCHGTRIG"
++^meshEdge(work=:,*) -commands=S,K,ZK -name=ilszme2 -xecute="do MED^ZCHGTRIG"
++^meshEdge(work=:,*,*) -commands=S,K,ZK -name=ilszme3 -xecute="do MED^ZCHGTRIG"

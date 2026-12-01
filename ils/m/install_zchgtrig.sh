@@ -127,4 +127,4 @@ case "$REC" in
 esac
 [[ "$FIN" -eq $((AFT + 1)) ]] || { echo "smoke FAIL: kill not logged ($AFT -> $FIN)" >&2; exit 1; }
 echo "smoke OK: set seq $BEF -> $AFT record '$REC'; kill logged -> $FIN"
-echo "install complete: ZCHGTRIG routines + 11 trigger defs live"
+echo "install complete: ZCHGTRIG routines + 14 trigger defs live"

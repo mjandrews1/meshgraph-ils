@@ -32,6 +32,23 @@ contract in test_rebuild_identity (one tuple per $O(^entity("mesh",w))
 walk while a single release is in force) and keeps every tuple purely
 globals-derived (rebuild == identity). Spaces are disposable projections.
 
+Catalog projections (citation/mesh_edge slice; shapes owned together
+with schema.lua + ils/sync/rebuild_catalog.py, the batch twin of
+rebuild.py): family "work" records project the citation space
+(work_id, title, year, indexing_status, abs_ptr) - title from
+^entity("work", id) ("" for valueless nodes), year/indexing_status from
+attributes, abs_ptr "" until the abstracts slice - and family "meshEdge"
+records (written by the ilszme1-3 trigger defs on ^meshEdge) reconcile
+the mesh_edge space (work_id, dui, version, status, link_id) per node:
+truth is ^meshEdge(node, dui, ver) re-read in full, tuples not in truth
+(or carrying a non-empty link_id before the linking slice) are deleted,
+the rest replaced - link_id stays "" until the linking-records slice.
+The node id may be a work id OR a serial key (serials carry catalog
+headings); both are comma-free by construction, so the change-record
+contract (family and node-id must not contain commas) holds. Kill paths:
+a killed work node deletes its citation tuple; a killed ^meshEdge node
+deletes every mesh_edge tuple with that prefix.
+
 Epoch pause (rebuild-vs-sync race, design: pause the daemon during a
 rebuild at current scale): at pass start, if ^syncCtl("pause") exists the
 daemon idles - logs and returns the current checkpoint WITHOUT processing
@@ -41,9 +58,12 @@ appended while paused replay after release (the checkpoint held below
 head) and every projection re-reads current truth per id, so the space
 converges to globals by construction.
 
-Unknown families are skipped but the checkpoint still advances over their
+Unknown families (serial/agent today: the serial space belongs to the
+serving slice, agent keys may contain commas in headings and are not
+projected) are skipped but the checkpoint still advances over their
 records (design: cadence-lagged projections later; any late-landing
-projection is backfilled by rebuild-from-globals, not by replay).
+projection is backfilled by rebuild-from-globals - for the catalog
+spaces that backfill is ils/sync/rebuild_catalog.py - not by replay).
 
 Abort-gaps (a seq that never existed: an aborted trigger transaction skips
 seq numbers) are harmless: the daemon advances past them.
@@ -64,6 +84,7 @@ import sys
 import time
 
 import tarantool
+from tarantool.const import ITERATOR_GE, ITERATOR_GT
 import yottadb
 
 CHECKPOINT_GLOBAL = "^syncState"
@@ -76,6 +97,11 @@ SPACE = "mesh_desc"
 LOAD_GLOBAL = "^load"
 PAUSE_GLOBAL = "^syncCtl"
 PAUSE_SUB = "pause"
+WORK_FAMILY = "work"
+CITATION_SPACE = "citation"
+MESHEDGE_GLOBAL = "^meshEdge"
+MESHEDGE_FAMILY = "meshEdge"
+MESHEDGE_SPACE = "mesh_edge"
 
 POLL_SECONDS = float(os.environ.get("ILS_SYNC_POLL", "5"))
 TNT_HOST = os.environ.get("TNT_HOST", "127.0.0.1")
@@ -134,6 +160,94 @@ def _project_mesh(node_id: str, version: str) -> None:
     tnt.replace(SPACE, (node_id, version, value))
 
 
+def _select_prefix(space, prefix, key_len):
+    """Every tuple whose first field == prefix, via bounded PK pages.
+
+    GE from (prefix,), then GT from the last full key; stops at the
+    first tuple past the prefix. Pages are capped (limit 1000) so a
+    reconcile never ships the whole space over the wire.
+    """
+    out = []
+    key = (prefix,)
+    iterator = ITERATOR_GE
+    while True:
+        rows = tnt.select(space, key, iterator=iterator, limit=1000)
+        if not rows:
+            break
+        stop = False
+        for t in rows:
+            if t[0] != prefix:
+                stop = True
+                break
+            out.append(t)
+        if stop or len(rows) < 1000:
+            break
+        key = tuple(rows[-1][:key_len])
+        iterator = ITERATOR_GT
+    return out
+
+
+def _project_citation(work_id):
+    """Reconcile one work's citation tuple against ^entity truth."""
+    if yottadb.data(ENTITY_GLOBAL, (WORK_FAMILY, work_id)) == 0:
+        tnt.delete(CITATION_SPACE, (work_id,))  # work branch gone
+        return
+    t = yottadb.get(ENTITY_GLOBAL, (WORK_FAMILY, work_id))
+    title = t.decode("utf-8") if t is not None else ""
+    year = _work_attr(work_id, "year")
+    status = _work_attr(work_id, "indexing_status")
+    # abs_ptr stays "" until the abstracts slice (capacity model:
+    # abstracts are never in memtx at full scale).
+    tnt.replace(CITATION_SPACE, (work_id, title, year, status, ""))
+
+
+def _work_attr(work_id, name):
+    v = yottadb.get(ENTITY_GLOBAL, (WORK_FAMILY, work_id, name))
+    return v.decode("utf-8") if v is not None else ""
+
+
+def _mesh_edge_truth(node_id):
+    """{(dui, ver): status} - full ^meshEdge(node_id, ...) truth."""
+    truth = {}
+    dui = ""
+    while True:
+        try:
+            dui = yottadb.subscript_next(MESHEDGE_GLOBAL, (node_id, dui))
+        except yottadb.YDBNodeEnd:
+            break
+        ver = ""
+        while True:
+            try:
+                ver = yottadb.subscript_next(
+                    MESHEDGE_GLOBAL, (node_id, dui, ver))
+            except yottadb.YDBNodeEnd:
+                break
+            v = yottadb.get(MESHEDGE_GLOBAL, (node_id, dui, ver))
+            truth[(dui.decode("utf-8"), ver.decode("utf-8"))] = (
+                v.decode("utf-8") if v is not None else "")
+    return truth
+
+
+def _project_mesh_edge(node_id):
+    """Reconcile one node's whole mesh_edge set against ^meshEdge truth.
+
+    The node id may be a work id or a serial key (serials carry catalog
+    headings too). Tuples absent from truth, or carrying a non-empty
+    link_id (no producer exists until the linking-records slice), are
+    deleted; truth tuples are replaced with link_id "".
+    """
+    if yottadb.data(MESHEDGE_GLOBAL, (node_id,)) == 0:
+        for t in _select_prefix(MESHEDGE_SPACE, node_id, 5):
+            tnt.delete(MESHEDGE_SPACE, tuple(t[:5]))
+        return
+    truth = _mesh_edge_truth(node_id)
+    for t in _select_prefix(MESHEDGE_SPACE, node_id, 5):
+        if truth.get((t[1], t[2])) != t[3] or t[4] != "":
+            tnt.delete(MESHEDGE_SPACE, tuple(t[:5]))
+    for (dui, ver), status in truth.items():
+        tnt.replace(MESHEDGE_SPACE, (node_id, dui, ver, status, ""))
+
+
 def sync_pass() -> int:
     """Apply pending change records; returns the (possibly new) checkpoint.
 
@@ -174,6 +288,22 @@ def sync_pass() -> int:
             except Exception:
                 log.exception("projection failed at seq %d (id %s); "
                               "holding checkpoint at %d", seq, node_id, applied)
+                break
+        elif family == WORK_FAMILY:
+            try:
+                _project_citation(node_id)
+            except Exception:
+                log.exception("citation projection failed at seq %d "
+                              "(id %s); holding checkpoint at %d",
+                              seq, node_id, applied)
+                break
+        elif family == MESHEDGE_FAMILY:
+            try:
+                _project_mesh_edge(node_id)
+            except Exception:
+                log.exception("mesh-edge projection failed at seq %d "
+                              "(id %s); holding checkpoint at %d",
+                              seq, node_id, applied)
                 break
         # Unknown families: skipped by design (late projections backfill
         # via rebuild-from-globals, not replay).

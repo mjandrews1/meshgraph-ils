@@ -53,6 +53,38 @@ def test_one_write_one_record_no_double_logging(mumps):
     mumps('kill ^mesh("ILSTEST","x")')
 
 
+def test_meshedge_trigger_fires(mumps):
+    """^meshEdge writes (ilszme1-3, the projection slice) log
+    meshEdge-family records naming the node: the record family is the
+    global name and the node-id is the FIRST subscript (work id or
+    serial key), so the daemon can reconcile the node's whole edge set
+    from truth. Requires the updated trigger set - a FAIL here means
+    install_zchgtrig.sh has not been re-run, never a skip."""
+    before = _seq(mumps)
+    p = mumps('set ^meshEdge("ILSTEST","D000001","2026")="medline_indexed"')
+    assert p.returncode == 0, p.stderr
+    after = _seq(mumps)
+    assert after == before + 1, (
+        f"^zchgSeq {before} -> {after}: the ^meshEdge set must fire "
+        "exactly one record (run install_zchgtrig.sh)"
+    )
+    rec = mumps(f"write $G(^zchg({after})),!").stdout.strip()
+    fam, node, action = rec.split(",", 3)[:3]
+    assert (fam, node, action) == ("meshEdge", "ILSTEST", "S"), (
+        f"meshEdge record must name family, node and action: {rec!r}"
+    )
+    mumps('kill ^meshEdge("ILSTEST")')
+    fin = _seq(mumps)
+    assert fin == after + 1, (
+        f"^zchgSeq {after} -> {fin}: the ^meshEdge kill must be logged"
+    )
+    rec2 = mumps(f"write $G(^zchg({fin})),!").stdout.strip()
+    fam, node, action = rec2.split(",", 3)[:3]
+    assert (fam, node, action) == ("meshEdge", "ILSTEST", "K"), (
+        f"meshEdge kill record must carry action K: {rec2!r}"
+    )
+
+
 @pytest.mark.destructive
 def test_trigger_failure_is_atomic_fail_closed(mumps, scratch_ok):
     """Drafts 7.2: a broken trigger must abort the WRITE itself.
