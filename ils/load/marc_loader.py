@@ -399,6 +399,7 @@ def parse_record(elem, source):
     issn_l = None
     raw_issns = []          # every shaped raw form (a/y/z), for redirects
     bad_issn = 0
+    bad_issn_l = 0
     lccn = None
     isbn = None
     collection = None
@@ -413,10 +414,15 @@ def parse_record(elem, source):
                     if issn_l is None:
                         nx = norm_issn(val)
                         if nx is None:
-                            raise ValueError(
-                                "malformed 022$l %r for %s (trusted source, aborting)"
-                                % (val, cid))
-                        issn_l = nx
+                            # LIVE DATA FACT (full serfilebase.2026 load,
+                            # Dec 1 2026, record 101539225): dirty $l
+                            # values exist in the real base ('235-0186',
+                            # mis-hyphenated). Not corruption — count it,
+                            # WARN, fall back to the local serline:<cid>
+                            # key; a later well-formed $l still takes over.
+                            bad_issn_l += 1
+                        else:
+                            issn_l = nx
                 elif code in ("a", "y", "z"):
                     nx = norm_issn(val)
                     if nx is None:
@@ -469,6 +475,7 @@ def parse_record(elem, source):
         "issn_l": issn_l,       # canonical key form; None -> local key
         "raw_issns": raw_issns,
         "bad_issn": bad_issn,
+        "bad_issn_l": bad_issn_l,
         "lccn": lccn,
         "isbn": isbn,
         "collection": collection,
@@ -518,7 +525,8 @@ def apply_record(rec, src, yottadb, rev, version, asof):
     decision (binding rules; the offline linking job owns those).
     """
     stats = {"writes": 0, "skips": 0, "edges": 0, "unresolved": 0,
-             "agents": 0, "redirects": 0, "bad_issn": rec["bad_issn"]}
+             "agents": 0, "redirects": 0, "bad_issn": rec["bad_issn"],
+             "bad_issn_l": rec["bad_issn_l"]}
 
     def gated_set(name, subs, value):
         if _needs_write(yottadb.get(name, subs), value):
@@ -702,7 +710,7 @@ def main(argv=None):
     src = args.source
 
     seen = applied = skipped_own = skipped_idx = writes = skips = 0
-    edges = unresolved = agents = redirects = bad_issn = 0
+    edges = unresolved = agents = redirects = bad_issn = bad_issn_l = 0
     issn_map = {}       # norm raw ISSN -> serial key (this run)
     lccn_map = {}       # serial LCCN -> serial key (this run)
     candidates = []     # phase-2 succession
@@ -724,6 +732,7 @@ def main(argv=None):
                 agents += st["agents"]
                 redirects += st["redirects"]
                 bad_issn += st["bad_issn"]
+                bad_issn_l += st["bad_issn_l"]
                 key = st["key"]
                 for raw in payload["raw_issns"]:
                     issn_map.setdefault(raw, key)
@@ -780,6 +789,10 @@ def main(argv=None):
     if bad_issn:
         print("  WARNING: %d non-ISSN-shaped 022 subfield values ignored "
               "(dirty $a/$y/$z; $2 medium codes are ignored by design)" % bad_issn)
+    if bad_issn_l:
+        print("  WARNING: %d dirty 022$l values ignored (records fell back "
+              "to local serline:<c_id> keys; live fact from the full "
+              "serfilebase.2026 load)" % bad_issn_l)
     if skipped_own:
         print("  WARNING: %d records skipped by the leader-source ownership rule "
               "('%s' does not own their leader pos7; expected in mixed monthlies)"

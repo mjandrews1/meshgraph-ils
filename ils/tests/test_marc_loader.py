@@ -392,11 +392,27 @@ def test_heading_without_subfield_a_aborts():
     _expect_value_error(lambda: _stream(mod, xml), "without $a")
 
 
-def test_malformed_issn_l_aborts():
+def test_malformed_issn_l_counted_not_fatal():
     mod = _loader()
+    # LIVE DATA FACT (full serfilebase.2026 load, Dec 1 2026, record
+    # 101539225): the real base carries dirty 022$l values ('235-0186',
+    # mis-hyphenated). Abort-on-dirty-$l would kill a 150k-record load
+    # on real data, so dirty $l is counted + WARN + local-key fallback,
+    # and a later well-formed $l in the same record still takes over.
     xml = _synth(("245", "0", "0", [("a", "T.")]),
                  ("022", " ", " ", [("a", "0022-8621"), ("l", "(DNLM)JUNK")]))
-    _expect_value_error(lambda: _stream(mod, xml), "malformed 022$l")
+    got = _stream(mod, xml)
+    assert len(got) == 1 and got[0][0] == "ok"
+    rec = got[0][2]
+    assert rec["issn_l"] is None and rec["bad_issn_l"] == 1
+    assert mod.record_key(rec, "serline") == "serline:1000001"
+    # recovery: a well-formed $l later in the same record wins
+    xml2 = _synth(("245", "0", "0", [("a", "T.")]),
+                  ("022", " ", " ", [("l", "(DNLM)JUNK")]),
+                  ("022", " ", " ", [("l", "0022-8621")]))
+    got2 = _stream(mod, xml2)
+    assert got2[0][2]["issn_l"] == "0022-8621"
+    assert got2[0][2]["bad_issn_l"] == 1
 
 
 def test_dirty_raw_issn_counted_not_fatal():
