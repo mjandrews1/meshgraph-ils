@@ -25,13 +25,13 @@ Feature: Phase 2 acceptance criteria
     When the facet is queried without an explicit status flag
     Then only the medline_indexed population is returned
 
-  Engine layer (Gherkin promotion, Dec 1 2026): the same properties
-  verified directly against the live globals through the conftest
-  engine fixtures (ydb/tnt/mumps). These go green as their slices land
-  (rebuild identity, serial succession + citation join, version-stamped
-  mesh edges, and the indexing-status partition are all live after the
-  MARC loader slice); the scenarios above stay patron-route-bound and
-  go green at the serving slice.
+  # Engine layer (Gherkin promotion, Dec 1 2026): the same properties
+  # verified directly against the live globals through the conftest
+  # engine fixtures (ydb/tnt/mumps). These go green as their slices land
+  # (rebuild identity, serial succession + citation join, version-stamped
+  # mesh edges, and the indexing-status partition are all live after the
+  # MARC loader slice); the scenarios above stay patron-route-bound and
+  # go green at the serving slice.
 
   Scenario: Engine: rebuild reproduces projections bit-for-bit
     Given the mesh projection space is populated and matches the globals
