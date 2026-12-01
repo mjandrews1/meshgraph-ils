@@ -1,0 +1,384 @@
+"""meshgraph ILS OPAC + staff serving layer (serving slice, item 9).
+
+Stdlib-only HTTP front (ThreadingHTTPServer, stdlib json/logging) over
+the Tarantool projections. It reads PROJECTIONS ONLY - never globals,
+never YottaDB - so the serving tier stays a pure function of what the
+daemon/rebuild wrote (spaces are disposable: serve degrades to 503/404,
+never to wrong data).
+
+Routes (GET only; every other method is 405 with Allow: GET - including
+HEAD, deliberately, so the contract stays one verb):
+
+  GET /opac/mesh/<dui>[?version=]
+      200 {"version": v, "results": [{"dui","version","term"}]}
+      Descriptor rows from mesh_desc. Absent dui -> empty results, not
+      5xx. version optional: LATEST LOADED version for that dui found
+      projection-side (EQ on the (dui,version) tree PK with a partial
+      key returns every version row; max() picks the latest). Honest
+      TODO: this answers the descriptor row ONLY - the subtree
+      completes when tree numbers land (the mesh loader writes
+      ^entity("mesh",dui) = preferred term only today).
+
+  GET /opac/facet/<dui>[?version=][&status=]
+      200 {"dui": d, "version": v, "status_filter": s,
+           "results": [{"work_id","status"}]}
+      mesh_edge rows via the dui_version TREE index. Default population
+      is DEFAULT_INDEXED (fail-closed allowlist: medline_indexed +
+      catalog_indexed). ?status=all widens to everything; ?status=<x>
+      narrows to exactly x; an unknown status matches nothing (fail
+      closed, never silently widens). version optional: latest version
+      present in mesh_edge for that dui.
+
+  GET /opac/serial/<form>
+      200 {"key": k, "title": t, "succession": [{"seq","tag","to",
+          "title"}], "titles": [own + successor titles]}
+      Direct serial-space hit; else the issn_redirect projection maps a
+      raw ISSN form to the canonical key; else 404. Succession edges
+      are sorted NUMERICALLY by int(seq) - the succession PK is a
+      string pair, and string order breaks past 9. Edges whose target
+      is "unresolved" are HIDDEN from patrons (staff-visible fact, not
+      a patron one).
+
+  GET /staff/space/<name>/count
+      401 missing/unknown Bearer token; 403 known token of a non-staff
+      class; 200 {"space": name, "count": n} for a known space name.
+      Tailnet-only route: the bouncer never proxies /staff/* (hard
+      route boundary). Pilot tokens come from ILS_STAFF_TOKENS
+      ("token:class,token:class" in /etc/ils/opac.env); superseded by
+      the patron_token space at Phase 4.
+
+  anything else -> 404 {"error": "not found"}
+
+Every results list is hard-capped at RESULT_CAP (wire honesty: the
+window contract is enforced here, not in the client).
+
+Honest TODOs recorded here: (1) tree numbers/subtree browse completes
+when the mesh loader grows them; (2) full-scale serving is Lua inside
+Tarantool per the design (this Python tier is the pilot band, ~20ms is
+generous for it); (3) the facet fetch is one EQ select over the dui's
+rows then filter+cap - per-dui paging (a (dui,version,work_id) index
+or Lua-side filtering) belongs to the full-scale migration; (4) patron
+tokens move to the patron_token space at Phase 4.
+
+Env: OPAC_BIND (default 127.0.0.1; the guest deploy binds 0.0.0.0
+behind the guest ufw, which allows tailscale0 interface-wide and
+default-denies everything else), OPAC_PORT (8080), TNT_HOST/TNT_PORT/
+TNT_USER/TNT_PASS (guest loopback posture), ILS_STAFF_TOKENS.
+"""
+import hmac
+import json
+import logging
+import os
+import sys
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, unquote, urlsplit
+
+log = logging.getLogger("ils-opac")
+
+# NOTE: no top-level `import tarantool` - the module must import on
+# machines without the client (the engine-free service tests stub the
+# space layer); TarantoolDB._connect imports it lazily.
+
+RESULT_CAP = 1000
+# Default facet population (recorded decision, item 9): the INDEXED
+# allowlist, fail-closed. Never_indexed works carry no mesh_edge rows
+# by construction (loader gate), so the live mixing risk is medline vs
+# catalog - both stay visible, neither is silently dropped.
+DEFAULT_INDEXED = frozenset({"medline_indexed", "catalog_indexed"})
+KNOWN_SPACES = frozenset({
+    "mesh_desc", "citation", "mesh_edge",
+    "serial", "succession", "issn_redirect",
+})
+MESH_DESC_SPACE = "mesh_desc"
+MESH_EDGE_SPACE = "mesh_edge"
+MESH_EDGE_DUI_INDEX = "dui_version"
+SERIAL_SPACE = "serial"
+SUCCESSION_SPACE = "succession"
+ISSN_REDIRECT_SPACE = "issn_redirect"
+STAFF_CLASS = "staff"
+
+BIND = os.environ.get("OPAC_BIND", "127.0.0.1")
+PORT = int(os.environ.get("OPAC_PORT", "8080"))
+TNT_HOST = os.environ.get("TNT_HOST", "127.0.0.1")
+TNT_PORT = int(os.environ.get("TNT_PORT", "3301"))
+TNT_USER = os.environ.get("TNT_USER") or None
+TNT_PASS = os.environ.get("TNT_PASS") or None
+
+
+def _parse_staff_tokens(raw):
+    """ILS_STAFF_TOKENS = "token:class,token:class" -> {token: class}."""
+    out = {}
+    for pair in (raw or "").split(","):
+        pair = pair.strip()
+        if not pair:
+            continue
+        token, sep, cls = pair.partition(":")
+        if sep:
+            out[token.strip()] = cls.strip()
+    return out
+
+
+STAFF_TOKENS = _parse_staff_tokens(os.environ.get("ILS_STAFF_TOKENS", ""))
+
+
+class ProjectionUnavailable(RuntimeError):
+    """The Tarantool wire did not answer (already retried once)."""
+
+
+class TarantoolDB:
+    """Serialized persistent connection (pilot band).
+
+    One lock, one socket: a ThreadingHTTPServer thread pool would
+    interleave requests on a shared socket, so every query takes the
+    lock. On a wire failure the query reconnects and retries ONCE;
+    a second failure raises ProjectionUnavailable -> HTTP 503. Reconnect
+    pools / Lua-side serving are the recorded full-scale TODO.
+    """
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._conn = None
+
+    def _connect(self):
+        import tarantool  # lazy: see module NOTE above
+        self._conn = tarantool.Connection(
+            TNT_HOST, TNT_PORT, user=TNT_USER, password=TNT_PASS)
+        self._conn.ping()
+
+    def bootstrap(self):
+        with self._lock:
+            self._connect()
+
+    def _run(self, fn):
+        with self._lock:
+            if self._conn is None:
+                try:
+                    self._connect()
+                except Exception as exc:
+                    raise ProjectionUnavailable(str(exc)) from exc
+            try:
+                return fn(self._conn)
+            except Exception as first:
+                try:
+                    self._connect()
+                except Exception as exc:
+                    self._conn = None
+                    raise ProjectionUnavailable(str(exc)) from exc
+                try:
+                    return fn(self._conn)
+                except Exception as exc:
+                    self._conn = None
+                    raise ProjectionUnavailable(str(exc)) from first
+        raise ProjectionUnavailable("unreachable")  # pragma: no cover
+
+    def select(self, space, key, index=0):
+        return self._run(lambda c: c.select(space, key, index=index))
+
+    def eval(self, text):
+        return self._run(lambda c: c.eval(text))
+
+
+# The request handlers read this at call time; main() installs the real
+# TarantoolDB, the service tests install a stub space layer (no
+# Tarantool on the machine that runs the suite's engine-free tests).
+DB = None
+
+
+def _rows(res):
+    """Binding lessons: client responses are Sequence-but-no-__eq__
+    objects holding LIST rows; normalize to a list of real tuples so
+    identity comparisons and sorting behave."""
+    if res is None:
+        return []
+    return [tuple(r) for r in res]
+
+
+def _seq_key(row):
+    """Numeric succession order (string PK order breaks past 9);
+    non-numeric seqs sort after, never 500."""
+    try:
+        return (0, int(row[1]), "")
+    except ValueError:
+        return (1, 0, row[1])
+
+
+def browse(db, dui, version):
+    """GET /opac/mesh/<dui>: descriptor rows, latest loaded by default."""
+    if version:
+        rows = _rows(db.select(MESH_DESC_SPACE, (dui, version)))[:RESULT_CAP]
+    else:
+        rows = _rows(db.select(MESH_DESC_SPACE, (dui,)))
+        rows = (rows and [max(rows, key=lambda t: t[1])]) or []
+    results = [{"dui": t[0], "version": t[1], "term": t[2]}
+               for t in rows[:RESULT_CAP]]
+    ver = version or (results[0]["version"] if results else "")
+    return 200, {"version": ver, "results": results}
+
+
+def facet(db, dui, version, status):
+    """GET /opac/facet/<dui>: mesh_edge rows for one descriptor."""
+    rows = _rows(db.select(MESH_EDGE_SPACE, (dui,),
+                            index=MESH_EDGE_DUI_INDEX))
+    if not version:
+        version = max((t[2] for t in rows), default="")
+    rows = [t for t in rows if t[2] == version]
+    if status == "all":
+        status_filter = "all"
+    elif status:
+        status_filter = status
+        rows = [t for t in rows if t[3] == status]
+    else:
+        status_filter = "default-indexed"
+        rows = [t for t in rows if t[3] in DEFAULT_INDEXED]
+    results = [{"work_id": t[0], "status": t[3]} for t in rows[:RESULT_CAP]]
+    return 200, {
+        "dui": dui,
+        "version": version,
+        "status_filter": status_filter,
+        "results": results,
+    }
+
+
+def serial(db, form):
+    """GET /opac/serial/<form>: direct hit, else ISSN redirect, else 404."""
+    rows = _rows(db.select(SERIAL_SPACE, (form,)))
+    key = form
+    if not rows:
+        red = _rows(db.select(ISSN_REDIRECT_SPACE, (form,)))
+        if not red:
+            return 404, {"error": "serial not found"}
+        key = red[0][1]
+        rows = _rows(db.select(SERIAL_SPACE, (key,)))
+        if not rows:
+            # Projection inconsistency (redirect target has no serial
+            # tuple): 404 honest, never a half-serial.
+            return 404, {"error": "serial not found"}
+    title = rows[0][1]
+    sucs = _rows(db.select(SUCCESSION_SPACE, (key,)))
+    sucs = [s for s in sucs if s[3] != "unresolved"]  # hidden from patrons
+    sucs.sort(key=_seq_key)
+    succession = [{"seq": s[1], "tag": s[2], "to": s[3], "title": s[4]}
+                 for s in sucs[:RESULT_CAP]]
+    titles = [title] + [s["title"] for s in succession]
+    return 200, {
+        "key": key,
+        "title": title,
+        "succession": succession,
+        "titles": titles,
+    }
+
+
+def _auth_class(auth_header):
+    """Bearer token -> its class; None when missing/unknown (401)."""
+    if not auth_header.startswith("Bearer "):
+        return None
+    token = auth_header[len("Bearer "):].strip()
+    for known, cls in STAFF_TOKENS.items():
+        if hmac.compare_digest(known, token):
+            return cls
+    return None
+
+
+def staff_space_count(db, name, auth_header):
+    """GET /staff/space/<name>/count: 401 / 403 / 404 / 200."""
+    cls = _auth_class(auth_header)
+    if cls is None:
+        return 401, {"error": "unauthorized"}
+    if cls != STAFF_CLASS:
+        return 403, {"error": "forbidden"}
+    if name not in KNOWN_SPACES:  # allowlist: name never hits eval raw
+        return 404, {"error": "unknown space"}
+    res = db.eval("return box.space.%s:count()" % name)
+    count = list(res)[0]
+    return 200, {"space": name, "count": int(count)}
+
+
+def _one(qs, name):
+    vals = qs.get(name)
+    return vals[0] if vals else ""
+
+
+def route(path_and_query, auth_header):
+    """Pure dispatch: (status, JSON-able object). Never raises for a
+    well-formed request; ProjectionUnavailable propagates to the 503
+    path."""
+    u = urlsplit(path_and_query)
+    segs = [unquote(s) for s in u.path.split("/") if s]
+    qs = parse_qs(u.query)
+    db = DB
+    if len(segs) == 3 and segs[0] == "opac" and segs[1] == "mesh":
+        return browse(db, segs[2], _one(qs, "version"))
+    if len(segs) == 3 and segs[0] == "opac" and segs[1] == "facet":
+        return facet(db, segs[2], _one(qs, "version"), _one(qs, "status"))
+    if len(segs) == 3 and segs[0] == "opac" and segs[1] == "serial":
+        return serial(db, segs[2])
+    if (len(segs) == 4 and segs[0] == "staff" and segs[1] == "space"
+            and segs[3] == "count"):
+        return staff_space_count(db, segs[2], auth_header)
+    return 404, {"error": "not found"}
+
+
+def _send_json(handler, status, obj, extra=()):
+    body = json.dumps(obj).encode("utf-8")
+    handler.send_response(status)
+    for k, v in extra:
+        handler.send_header(k, v)
+    handler.send_header("Content-Type", "application/json")
+    handler.send_header("Content-Length", str(len(body)))
+    handler.end_headers()
+    handler.wfile.write(body)
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "ils-opac/1"
+    protocol_version = "HTTP/1.1"
+
+    def do_GET(self):
+        try:
+            status, obj = route(self.path,
+                                self.headers.get("Authorization", ""))
+        except ProjectionUnavailable as exc:
+            log.error("projection unavailable: %s", exc)
+            status, obj = 503, {"error": "projection unavailable"}
+        except Exception:
+            log.exception("internal error")
+            status, obj = 500, {"error": "internal error"}
+        _send_json(self, status, obj)
+
+    def _method_not_allowed(self):
+        _send_json(self, 405, {"error": "method not allowed"},
+                   extra=(("Allow", "GET"),))
+
+    do_POST = do_PUT = do_PATCH = do_DELETE = do_OPTIONS = do_HEAD = \
+        _method_not_allowed
+
+    def log_message(self, fmt, *args):  # route access logs to stdout
+        log.info("%s %s", self.address_string(), fmt % args)
+
+
+def main() -> int:
+    global DB
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s %(levelname)s %(message)s",
+        stream=sys.stdout,
+    )
+    DB = TarantoolDB()
+    try:
+        DB.bootstrap()
+    except Exception as exc:
+        log.error("Tarantool unreachable at %s:%d (%s); exiting "
+                  "(systemd restarts)", TNT_HOST, TNT_PORT, exc)
+        return 1
+    httpd = ThreadingHTTPServer((BIND, PORT), Handler)
+    log.info("ils-opac listening on %s:%d", BIND, PORT)
+    try:
+        httpd.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

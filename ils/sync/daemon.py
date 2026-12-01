@@ -49,6 +49,13 @@ contract (family and node-id must not contain commas) holds. Kill paths:
 a killed work node deletes its citation tuple; a killed ^meshEdge node
 deletes every mesh_edge tuple with that prefix.
 
+Serial projection (serving slice, item 9; shape owned together with
+schema.lua + ils/opac/serve.py): family "serial" records project the
+serial space (key, title) - one tuple per ^entity("serial", key),
+the same per-id truth contract as mesh; a killed serial node deletes
+its tuple. succession/issn_redirect stay rebuild-backed (no trigger
+defs on ^suc/^issn): re-run rebuild_catalog after a MARC load.
+
 Epoch pause (rebuild-vs-sync race, design: pause the daemon during a
 rebuild at current scale): at pass start, if ^syncCtl("pause") exists the
 daemon idles - logs and returns the current checkpoint WITHOUT processing
@@ -102,6 +109,8 @@ CITATION_SPACE = "citation"
 MESHEDGE_GLOBAL = "^meshEdge"
 MESHEDGE_FAMILY = "meshEdge"
 MESHEDGE_SPACE = "mesh_edge"
+SERIAL_FAMILY = "serial"
+SERIAL_SPACE = "serial"
 
 POLL_SECONDS = float(os.environ.get("ILS_SYNC_POLL", "5"))
 TNT_HOST = os.environ.get("TNT_HOST", "127.0.0.1")
@@ -248,6 +257,18 @@ def _project_mesh_edge(node_id):
         tnt.replace(MESHEDGE_SPACE, (node_id, dui, ver, status, ""))
 
 
+def _project_serial(key):
+    """Reconcile one serial's tuple against ^entity truth (the same
+    per-id contract as _project_mesh; serial keys are ISSN-L or
+    serline:<cid>, comma-free by construction)."""
+    if yottadb.data(ENTITY_GLOBAL, (SERIAL_FAMILY, key)) == 0:
+        tnt.delete(SERIAL_SPACE, (key,))  # serial branch gone
+        return
+    v = yottadb.get(ENTITY_GLOBAL, (SERIAL_FAMILY, key))
+    title = v.decode("utf-8") if v is not None else ""
+    tnt.replace(SERIAL_SPACE, (key, title))
+
+
 def sync_pass() -> int:
     """Apply pending change records; returns the (possibly new) checkpoint.
 
@@ -302,6 +323,14 @@ def sync_pass() -> int:
                 _project_mesh_edge(node_id)
             except Exception:
                 log.exception("mesh-edge projection failed at seq %d "
+                              "(id %s); holding checkpoint at %d",
+                              seq, node_id, applied)
+                break
+        elif family == SERIAL_FAMILY:
+            try:
+                _project_serial(node_id)
+            except Exception:
+                log.exception("serial projection failed at seq %d "
                               "(id %s); holding checkpoint at %d",
                               seq, node_id, applied)
                 break

@@ -1,4 +1,5 @@
-"""meshgraph ILS catalog projection rebuild (citation + mesh_edge spaces).
+"""meshgraph ILS catalog+serving projection rebuild
+(citation + mesh_edge + serial/succession/issn_redirect spaces).
 
 Batch twin of ils/sync/rebuild.py (same epoch-pause protocol, same
 fail-stopped posture) for the catalog projections of the
@@ -9,6 +10,19 @@ with daemon.py and ils/tarantool/schema.lua (capacity-model annex):
 
   citation  (work_id, title, year, indexing_status, abs_ptr)  PK work_id
   mesh_edge (work_id, dui, version, status, link_id)  PK all five
+
+The serving slice (item 9) adds three spaces owned by the same
+protocol, shapes owned together with ils/opac/serve.py and the
+schema hook:
+
+  serial        (key, title)                      PK key
+  succession    (pred_key, seq, tag, to_key, title)  PK pred_key+seq
+  issn_redirect (source, target)                 PK source
+
+serial is daemon-projected (the ilszce trigger defs already log
+serial writes); succession and issn_redirect are rebuild-backed
+ONLY (no trigger defs on ^suc/^issn - re-run this script after any
+MARC load, per the runbook).
 
 abs_ptr is "" until the abstracts slice (abstracts are never in memtx at
 full scale - capacity model). link_id is "" until the linking-records
@@ -69,6 +83,12 @@ PAUSE_GLOBAL = "^syncCtl"
 PAUSE_SUB = "pause"
 CITATION_SPACE = "citation"
 MESHEDGE_SPACE = "mesh_edge"
+SERIAL_FAMILY = "serial"
+SERIAL_SPACE = "serial"
+SUC_GLOBAL = "^suc"
+SUC_SPACE = "succession"
+ISSN_GLOBAL = "^issn"
+ISSN_SPACE = "issn_redirect"
 BATCH_SIZE = 1000
 
 TNT_HOST = os.environ.get("TNT_HOST", "127.0.0.1")
@@ -183,6 +203,81 @@ def rebuild_mesh_edges(flush):
     return scanned
 
 
+def rebuild_serials(flush):
+    """One serial tuple per ^entity("serial", key): (key, title). Keys
+    are the ISSN-L where the loader found one, else "serline:<cid>"
+    (loader fact, marc_loader): comma-free either way."""
+    scanned = 0
+    cur = ""
+    while True:
+        try:
+            cur = yottadb.subscript_next(ENTITY_GLOBAL, (SERIAL_FAMILY, cur))
+        except yottadb.YDBNodeEnd:
+            break
+        key = cur.decode("utf-8")
+        t = yottadb.get(ENTITY_GLOBAL, (SERIAL_FAMILY, key))
+        flush.add((key, t.decode("utf-8") if t is not None else ""))
+        scanned += 1
+    flush.flush()
+    return scanned
+
+
+def rebuild_succession(flush):
+    """One succession tuple per ^suc(pred, seq) leaf: (pred, seq, tag,
+    to_key, title). The loader value is
+    "tag~resolved-key-or-unresolved~counterpart-title"; parts are
+    split defensively (a short value pads with ""). Unresolved edges
+    are KEPT as-is: unresolved is a staff-visible fact, and it is the
+    SERVING layer that hides them from patrons, not the projection."""
+    scanned = 0
+    pred = ""
+    while True:
+        try:
+            pred = yottadb.subscript_next(SUC_GLOBAL, (pred,))
+        except yottadb.YDBNodeEnd:
+            break
+        p = pred.decode("utf-8")
+        seq = ""
+        while True:
+            try:
+                seq = yottadb.subscript_next(SUC_GLOBAL, (p, seq))
+            except yottadb.YDBNodeEnd:
+                break
+            s = seq.decode("utf-8")
+            v = yottadb.get(SUC_GLOBAL, (p, s))
+            parts = (v.decode("utf-8") if v is not None
+                     else "").split("~", 2)
+            flush.add((
+                p, s,
+                parts[0] if len(parts) > 0 else "",
+                parts[1] if len(parts) > 1 else "",
+                parts[2] if len(parts) > 2 else "",
+            ))
+            scanned += 1
+    flush.flush()
+    return scanned
+
+
+def rebuild_issn_redirects(flush):
+    """One issn_redirect tuple per ^issn(raw form) leaf: (source,
+    target). The loader maps every raw ISSN variant onto the one
+    canonical serial key; the serving layer uses this to resolve a
+    patron-supplied form to the serial it names."""
+    scanned = 0
+    cur = ""
+    while True:
+        try:
+            cur = yottadb.subscript_next(ISSN_GLOBAL, (cur,))
+        except yottadb.YDBNodeEnd:
+            break
+        src_key = cur.decode("utf-8")
+        v = yottadb.get(ISSN_GLOBAL, (src_key,))
+        flush.add((src_key, v.decode("utf-8") if v is not None else ""))
+        scanned += 1
+    flush.flush()
+    return scanned
+
+
 def main() -> int:
     started = time.time()
     # Fail-before-mutation gate: the wire must answer. (No release gate
@@ -203,6 +298,12 @@ def main() -> int:
         works = rebuild_citations(_Flush(tnt, CITATION_SPACE))
         tnt.eval("box.space.%s:truncate()" % MESHEDGE_SPACE)
         edges = rebuild_mesh_edges(_Flush(tnt, MESHEDGE_SPACE))
+        tnt.eval("box.space.%s:truncate()" % SERIAL_SPACE)
+        serials = rebuild_serials(_Flush(tnt, SERIAL_SPACE))
+        tnt.eval("box.space.%s:truncate()" % SUC_SPACE)
+        sucs = rebuild_succession(_Flush(tnt, SUC_SPACE))
+        tnt.eval("box.space.%s:truncate()" % ISSN_SPACE)
+        redirects = rebuild_issn_redirects(_Flush(tnt, ISSN_SPACE))
     except Exception:
         # Fail-stopped: the pause is LEFT SET on purpose.
         traceback.print_exc()
@@ -210,7 +311,7 @@ def main() -> int:
             "ABORT: catalog rebuild failed with the epoch pause LEFT SET "
             '(^syncCtl("pause")); the sync daemon is holding. Re-run this '
             "script to heal, or delete the pause node to resume sync with "
-            "whatever citation/mesh_edge currently hold.",
+            "whatever the projections currently hold.",
             file=sys.stderr,
         )
         sys.exit(1)
@@ -218,9 +319,11 @@ def main() -> int:
     # Release the pause only on success.
     yottadb.delete(PAUSE_GLOBAL, (PAUSE_SUB,))
     print(
-        "rebuild citation+mesh_edge: works=%d citations=%d edges=%d "
+        "rebuild catalog+serving: works=%d citations=%d edges=%d "
+        "serials=%d succession=%d issn_redirects=%d "
         "truncated+rewritten in %.1fs, pause released"
-        % (works, works, edges, time.time() - started)
+        % (works, works, edges, serials, sucs, redirects,
+           time.time() - started)
     )
     return 0
 

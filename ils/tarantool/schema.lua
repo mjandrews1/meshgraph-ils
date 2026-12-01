@@ -152,6 +152,101 @@ s3:create_index('dui_version', {
 })
 log.info('schema: mesh_edge space ready (5-field PK; dui+version tree; memtx at pilot, vinyl at full scale per the capacity model)')
 
+-- Serving-slice spaces (the serial space was assigned to the serving
+-- slice by the daemon design; shapes owned together with
+-- ils/sync/rebuild_catalog.py + ils/opac/serve.py): the OPAC routes read
+-- these projections, never globals. serial carries one tuple per
+-- ^entity("serial", key) (ISSN-L or serline:<cid> key, title from the
+-- node value) and is daemon-projected (the ilszce trigger defs already
+-- log serial writes). succession and issn_redirect are rebuild-backed
+-- (loader-time only, no trigger defs on ^suc/^issn: re-run
+-- ils/sync/rebuild_catalog.py after any MARC load).
+local s4 = box.space.serial
+if s4 then
+  local fmt = s4:format()
+  if 2 ~= #fmt or 'key' ~= fmt[1].name or 'title' ~= fmt[2].name then
+    s4:drop()
+    s4 = nil
+    log.warn('schema: dropped foreign-format serial (disposable '
+      .. 'projection; run ils/sync/rebuild_catalog.py to restore it '
+      .. 'from globals)')
+  end
+end
+s4 = s4 or box.schema.space.create('serial', {
+  if_not_exists = true,
+  format = {
+    { name = 'key',   type = 'string' },
+    { name = 'title', type = 'string' },
+  },
+})
+s4:create_index('primary', {
+  type = 'tree',
+  parts = { { 1, 'string' } },
+  if_not_exists = true,
+})
+log.info('schema: serial space ready (key PK; daemon-projected serving slice)')
+
+-- succession: ^suc(pred_key, seq) = tag~to-key-or-unresolved~title.
+-- seq is the loader's string subscript, so PK order is string order; the
+-- serving layer sorts numerically per node (a pred never has enough
+-- succession edges for that to be a wire problem).
+local s5 = box.space.succession
+if s5 then
+  local fmt = s5:format()
+  if 5 ~= #fmt or 'pred_key' ~= fmt[1].name or 'seq' ~= fmt[2].name
+      or 'tag' ~= fmt[3].name or 'to_key' ~= fmt[4].name
+      or 'title' ~= fmt[5].name then
+    s5:drop()
+    s5 = nil
+    log.warn('schema: dropped foreign-format succession (disposable '
+      .. 'projection; run ils/sync/rebuild_catalog.py to restore it '
+      .. 'from globals)')
+  end
+end
+s5 = s5 or box.schema.space.create('succession', {
+  if_not_exists = true,
+  format = {
+    { name = 'pred_key', type = 'string' },
+    { name = 'seq',     type = 'string' },
+    { name = 'tag',     type = 'string' },
+    { name = 'to_key',  type = 'string' },
+    { name = 'title',   type = 'string' },
+  },
+})
+s5:create_index('primary', {
+  type = 'tree',
+  parts = { { 1, 'string' }, { 2, 'string' } },
+  if_not_exists = true,
+})
+log.info('schema: succession space ready (pred+seq PK; rebuild-backed serving slice)')
+
+-- issn_redirect: ^issn(raw form) = canonical serial key, so a patron
+-- fetching by any raw ISSN variant resolves to the one serial.
+local s6 = box.space.issn_redirect
+if s6 then
+  local fmt = s6:format()
+  if 2 ~= #fmt or 'source' ~= fmt[1].name or 'target' ~= fmt[2].name then
+    s6:drop()
+    s6 = nil
+    log.warn('schema: dropped foreign-format issn_redirect (disposable '
+      .. 'projection; run ils/sync/rebuild_catalog.py to restore it '
+      .. 'from globals)')
+  end
+end
+s6 = s6 or box.schema.space.create('issn_redirect', {
+  if_not_exists = true,
+  format = {
+    { name = 'source', type = 'string' },
+    { name = 'target', type = 'string' },
+  },
+})
+s6:create_index('primary', {
+  type = 'tree',
+  parts = { { 1, 'string' } },
+  if_not_exists = true,
+})
+log.info('schema: issn_redirect space ready (source PK; rebuild-backed serving slice)')
+
 -- Phase 1 loopback-only auth (see header). Re-granting is a no-op.
 box.schema.user.grant('guest', 'read,write,execute', 'universe')
 log.info('schema: guest granted read,write,execute on universe (Phase 1 loopback posture)')

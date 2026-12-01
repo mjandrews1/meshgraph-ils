@@ -55,59 +55,253 @@ def space_contents_identical():
 
 
 # --- Scenario: ISSN-L join never splits a serial --------------------------
+#
+# Route-bound twin of the engine succession scenario below: the Given
+# finds a real serial through the engine ydb fixture, the When/Then
+# fetch it the way a patron does - through the OPAC serial route.
 
 @given("a serial changed title while its ISSN-L stayed stable")
-def serial_with_succession():
-    pytest.skip("Phase 2 slice: serial succession route pending (loader first)")
+def serial_with_succession(engine_ctx, ydb):
+    # Finder mirroring the engine twin, narrowed to patron-fetchable
+    # keys: the key must match the ISSN pattern (patrons type an ISSN,
+    # never serline:<cid>). Self-succession edges are not title changes
+    # (engine-twin lesson). Corpus fact after the serline load: FAIL,
+    # not skip, when no such serial exists.
+    issn = re.compile(r"^\d{4}-\d{3}[\dXx]$")
+    found = None
+    for pred in _walk(ydb, "^suc", ()):
+        if not issn.match(pred):
+            continue
+        for seq in _walk(ydb, "^suc", (pred,)):
+            val = _get(ydb, "^suc", (pred, seq)) or ""
+            parts = val.split("~", 2)
+            if len(parts) < 3 or parts[1] in ("", "unresolved"):
+                continue
+            if parts[1] == pred:
+                continue  # self-succession is not a title change
+            succ_title = _get(ydb, "^entity", ("serial", parts[1]))
+            pred_title = _get(ydb, "^entity", ("serial", pred))
+            if succ_title and pred_title:
+                found = (pred, parts[1], parts[2], pred_title)
+                break
+        if found:
+            break
+    assert found, (
+        "no ISSN-keyed serial with a resolved succession edge and a "
+        "loaded counterpart title (corpus fact after the serline load)"
+    )
+    engine_ctx.update(pred=found[0], succ=found[1], edge_title=found[2],
+                      pred_title=found[3])
 
 
 @when("the serial is fetched by ISSN-L")
-def serial_fetched_by_issn_l():
-    pytest.skip("Phase 2 slice: serial fetch-by-ISSN-L route pending")
+def serial_fetched_by_issn_l(engine_ctx):
+    with _client_or_skip() as client:
+        r = _route_or_skip(client, "/opac/serial/" + engine_ctx["pred"])
+        assert r.status_code == 200, r.text
+        engine_ctx["serial_body"] = r.json()
 
 
 @then("one serial is returned with both titles in succession order")
-def one_serial_both_titles():
-    pytest.skip("Phase 2 slice: succession-order assertion pending")
+def one_serial_both_titles(engine_ctx):
+    body = engine_ctx["serial_body"]
+    # One serial: fetched by ISSN-L, answered under the canonical key
+    # (a direct hit - the fetch key IS the ISSN-L key, so no redirect
+    # may rewrite it).
+    assert body["key"] == engine_ctx["pred"]
+    assert body["title"] == engine_ctx["pred_title"]
+    # Both titles: the serial's own and the successor's (the edge's
+    # counterpart title is the title change the succession records).
+    assert engine_ctx["edge_title"] in body["titles"], (
+        f"successor title missing from {body['titles']!r}"
+    )
+    # Succession order: numeric by seq (string order breaks past 9),
+    # own title first.
+    seqs = [int(s["seq"]) for s in body["succession"]]
+    assert seqs == sorted(seqs), f"succession not in numeric order: {seqs}"
+    assert body["titles"][0] == body["title"]
 
 
 # --- Scenario: as-of MeSH version query is historically correct ------------
+#
+# Route-bound twin of the engine as-of scenario. The facet window is
+# hard-capped at 1000, so the finder picks a PMID work whose dui has at
+# most 1000 live edges: the edge cannot fall outside the window, so a
+# RED here can only mean the route answered wrongly, never that the
+# cap hid the truth.
 
 @given("a citation was indexed under MeSH release 2026")
-def citation_indexed_2026():
-    pytest.skip("Phase 2 slice: as-of facet route pending")
+def citation_indexed_2026(engine_ctx, ydb, tnt):
+    release = _get(ydb, "^load", ("mesh", "release"))
+    if not release:
+        pytest.skip("no MeSH release in force (run the MeSH load first)")
+    assert release == "2026", (
+        f"release in force is {release!r}; the scenario is release-2026 "
+        "(amend the feature text when a refresh slice loads a new one)"
+    )
+    edge = None
+    scanned = 0
+    for wid in _walk(ydb, "^meshEdge", ()):
+        if not wid.startswith("PMID_"):
+            continue
+        for dui in _walk(ydb, "^meshEdge", (wid,)):
+            scanned += 1
+            if scanned >= 500:
+                break
+            for ver in _walk(ydb, "^meshEdge", (wid, dui)):
+                if ver != release:
+                    continue
+                rows = tnt.select("mesh_edge", (dui,), index="dui_version",
+                                  limit=1001)
+                if len(rows) > 1000:
+                    continue  # cap could hide the edge: not a facet proof
+                edge = (wid, dui, ver)
+                break
+            if edge or scanned >= 500:
+                break
+        if edge or scanned >= 500:
+            break
+    assert edge, (
+        "no PubMed mesh edge on a dui with at most 1000 live rows "
+        "(corpus fact after the PubMed load)"
+    )
+    wid, dui, ver = edge
+    engine_ctx.update(edge_wid=wid, edge_dui=dui, edge_ver=ver,
+                      edge_status=_get(ydb, "^meshEdge", (wid, dui, ver)))
 
 
 @when("the facet is queried as-of release 2026")
-def facet_queried_as_of_2026():
-    pytest.skip("Phase 2 slice: as-of facet route pending")
+def facet_queried_as_of_2026(engine_ctx):
+    with _client_or_skip() as client:
+        r = _route_or_skip(client, "/opac/facet/" + engine_ctx["edge_dui"],
+                           {"version": "2026"})
+        assert r.status_code == 200, r.text
+        engine_ctx["facet_body"] = r.json()
 
 
 @then("the 2026 edge is returned")
-def edge_2026_returned():
-    pytest.skip("Phase 2 slice: as-of facet route pending")
+def edge_2026_returned(engine_ctx):
+    body = engine_ctx["facet_body"]
+    assert body["version"] == "2026"
+    hits = [r for r in body["results"]
+            if r["work_id"] == engine_ctx["edge_wid"]]
+    assert hits, (
+        f"the 2026 edge of {engine_ctx['edge_wid']} is missing from the "
+        f"facet answer for {engine_ctx['edge_dui']}"
+    )
+    assert hits[0]["status"] == engine_ctx["edge_status"], (
+        "the returned edge does not carry the indexing status it was "
+        "written with"
+    )
 
 
 @then("superseded edges are kept, not deleted")
-def superseded_edges_kept():
-    pytest.skip("Phase 2 slice: as-of facet route pending")
+def superseded_edges_kept(engine_ctx):
+    # Single-release caveat (mirrors the engine twin): no superseded
+    # release exists yet, so the keep property is proven through the
+    # structure that will hold it - the version-keyed PK. A query
+    # as-of a version that was never loaded answers an empty window
+    # cleanly (200, results []): not a 5xx, and not a dump of the
+    # current release's edges.
+    with _client_or_skip() as client:
+        r = _route_or_skip(client, "/opac/facet/" + engine_ctx["edge_dui"],
+                           {"version": "1999"})
+        assert r.status_code == 200, r.text
+        assert r.json()["results"] == [], (
+            "a never-loaded version answered edges: the as-of gate is "
+            "not version-keyed"
+        )
 
 
 # --- Scenario: indexing populations never silently mix --------------------
+#
+# Decision (serving slice, Dec 1 2026): the facet default is the
+# INDEXED allowlist (medline_indexed + catalog_indexed), fail-closed.
+# With catalog works live, a medline-only default would hide
+# catalog_indexed; never-mix is the property, visible statuses keep it
+# honest - which is why the feature's Then was amended from
+# "medline_indexed population" to "the indexed population" plus the
+# status-visibility line. The never-indexed side of the Given holds by
+# construction: never_indexed works carry NO mesh edges (E4 live fact,
+# proven corpus-wide by the engine population scenario below), so no
+# facet can ever match them - the mixing risk the route gate must
+# actually police is medline vs catalog, and the finder picks a dui
+# whose live edges span both, inside the 1000-row window.
 
 @given("indexed and never-indexed citations both match a facet")
-def mixed_population_fixture():
-    pytest.skip("Phase 2 slice: mixed-population fixture pending (loader first)")
+def mixed_population_fixture(engine_ctx, ydb, tnt):
+    release = _get(ydb, "^load", ("mesh", "release"))
+    if not release:
+        pytest.skip("no MeSH release in force (run the MeSH load first)")
+    found = None
+    scanned = 0
+    for wid in _walk(ydb, "^meshEdge", ()):
+        # Serial-keyed nodes (ISSN digits) sort BEFORE PMID_ nodes in
+        # $ORDER: skip them, never break - only a find stops the walk.
+        if not wid.startswith("PMID_"):
+            continue
+        for dui in _walk(ydb, "^meshEdge", (wid,)):
+            scanned += 1
+            if scanned >= 500:
+                break
+            rows = tnt.select("mesh_edge", (dui,), index="dui_version",
+                              limit=1001)
+            if len(rows) > 1000:
+                continue
+            statuses = {tuple(t)[3] for t in rows}
+            if {"medline_indexed", "catalog_indexed"} <= statuses:
+                found = dui
+                break
+        if found or scanned >= 500:
+            break
+    assert found, (
+        "no dui with both medline_indexed and catalog_indexed edges "
+        "inside the 1000-row window (corpus fact after the MARC load)"
+    )
+    engine_ctx["mix_dui"] = found
 
 
 @when("the facet is queried without an explicit status flag")
-def facet_queried_without_flag():
-    pytest.skip("Phase 2 slice: indexing_status gate route pending")
+def facet_queried_without_flag(engine_ctx):
+    with _client_or_skip() as client:
+        r = _route_or_skip(client, "/opac/facet/" + engine_ctx["mix_dui"])
+        assert r.status_code == 200, r.text
+        engine_ctx["mix_body"] = r.json()
 
 
-@then("only the medline_indexed population is returned")
-def only_indexed_population():
-    pytest.skip("Phase 2 slice: indexing_status gate route pending")
+@then("only the indexed population is returned")
+def only_indexed_population(engine_ctx):
+    body = engine_ctx["mix_body"]
+    assert body["status_filter"] == "default-indexed"
+    statuses = {r["status"] for r in body["results"]}
+    # The finder chose a facet where BOTH indexed populations are live:
+    # the default must show both, never silently drop one, and never
+    # leak a non-indexed status.
+    assert statuses == {"medline_indexed", "catalog_indexed"}, (
+        f"facet default returned {sorted(statuses)!r}; the indexed "
+        "population is not what the gate returned"
+    )
+
+
+@then("every result carries its indexing status")
+def every_result_carries_status(engine_ctx):
+    body = engine_ctx["mix_body"]
+    for r in body["results"]:
+        assert r["status"] in ("medline_indexed", "catalog_indexed"), (
+            f"result {r!r} carries no honest indexing status"
+        )
+    # Explicit narrowing holds on the same facet the other way too:
+    # medline-only answers medline only (and never_indexed can never
+    # surface - it has no edges to answer with).
+    with _client_or_skip() as client:
+        r = _route_or_skip(client, "/opac/facet/" + engine_ctx["mix_dui"],
+                           {"status": "medline_indexed"})
+        assert r.status_code == 200, r.text
+        got = {x["status"] for x in r.json()["results"]}
+        assert got == {"medline_indexed"} and r.json()["results"], (
+            f"status=medline_indexed answered {sorted(got)!r}; the "
+            "populations mixed under an explicit flag"
+        )
 
 
 # --- Engine layer (Gherkin promotion slice, Dec 1 2026) -------------------

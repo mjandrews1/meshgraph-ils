@@ -67,3 +67,52 @@ def test_browse_pilot_band(client):
         f"browse p50 {p50:.1f}ms beyond pilot max {PILOT_MAX_MS}ms - "
         "see perf bands; a RED here is the signal, not a flake"
     )
+
+
+def _staff_token_from_env():
+    """/etc/ils/opac.env (deploy-written, root:600): the staff token is
+    generated fresh each deploy, so read it back rather than bake it.
+    Returns None when the file is unreadable or holds no staff-class
+    token (the caller skips honestly - never a silent bypass)."""
+    try:
+        with open("/etc/ils/opac.env", encoding="utf-8") as f:
+            for line in f:
+                if line.startswith("ILS_STAFF_TOKENS="):
+                    for pair in line[len("ILS_STAFF_TOKENS="):].split(","):
+                        token, sep, cls = pair.strip().partition(":")
+                        if sep and cls.strip() == "staff":
+                            return token.strip()
+    except OSError:
+        return None
+    return None
+
+
+def test_staff_route_401_without_token(client):
+    """Missing token: a real 401 line (also what feeds the bouncer's
+    fail2ban jail once Caddy fronts the staff probe path)."""
+    r = client.get("/staff/space/citation/count")
+    assert r.status_code == 401, r.text
+
+
+def test_staff_route_403_readonly_token(client):
+    """Known token of a non-staff class: 403, not 401 (the class
+    distinction is the auth ladder, exercised with the deploy-baked
+    readonly token)."""
+    r = client.get("/staff/space/citation/count",
+                   headers={"Authorization": "Bearer ils-test-token"})
+    assert r.status_code == 403, r.text
+
+
+def test_staff_route_200_with_staff_token(client):
+    """Staff token from the guest env file answers 200 with the live
+    citation count (381,817 at the serving slice; assert > 0 so the
+    test never depends on the exact corpus size)."""
+    token = _staff_token_from_env()
+    if token is None:
+        pytest.skip("no staff token in /etc/ils/opac.env (deploy not run?)")
+    r = client.get("/staff/space/citation/count",
+                   headers={"Authorization": "Bearer " + token})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["space"] == "citation"
+    assert body["count"] > 0
