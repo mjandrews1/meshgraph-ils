@@ -106,7 +106,9 @@ def _cleanup(ydb, tnt):
         ("^meshEdge", (WID,)),
         ("^meshEdge", (WID2,)),
     ):
-        ydb.delete(name, subs)
+        # delete_tree, not delete: the bare C-level delete() defaults to
+        # YDB_DEL_NODE (value only); the binding's $KILL is delete_tree.
+        ydb.delete_tree(name, subs)
     for w in (WID, WID2):
         tnt.delete(CITATION, (w,))
         for t in _prefix(tnt, MESHEDGE, w):
@@ -215,11 +217,13 @@ def test_daemon_catalog_reconcile(tnt, ydb, daemon_mod):
         ], "reconcile must delete drifted, extra and link-id tuples"
 
         # Kill paths: a killed ^meshEdge node empties the node's whole
-        # prefix; a killed work node deletes its citation tuple.
-        ydb.delete("^meshEdge", (WID,))
+        # prefix; a killed work node deletes its citation tuple. Kill
+        # here must be $KILL semantics (delete_tree); the bare delete()
+        # is value-only (YDB_DEL_NODE default in the C binding).
+        ydb.delete_tree("^meshEdge", (WID,))
         daemon_mod._project_mesh_edge(WID)
         assert _prefix(tnt, MESHEDGE, WID) == [], "kill must empty the prefix"
-        ydb.delete("^entity", ("work", WID))
+        ydb.delete_tree("^entity", ("work", WID))
         daemon_mod._project_citation(WID)
         assert tnt.select(CITATION, (WID,)) == [], (
             "killed work must not keep a citation tuple"
