@@ -62,6 +62,9 @@ ydb_dist="$YDB_DIST" ydb_gbldir="$GBLDIR" "$VENV/bin/python" -c \
 cp "$UNIT_SRC" "$UNIT_DST"
 systemctl daemon-reload
 systemctl enable --now ils-sync
+# Re-deploys must pick up new daemon code: restart when already active
+# (enable --now alone leaves a running unit on its old process).
+systemctl is-active --quiet ils-sync && systemctl restart ils-sync || true
 sleep 3
 systemctl is-active --quiet ils-sync && echo "ils-sync active" || {
     systemctl status ils-sync --no-pager || true

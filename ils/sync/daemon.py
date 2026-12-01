@@ -18,12 +18,28 @@ e.g. "mesh,ILSTEST,set,66677,43210.5" (asof may itself contain commas).
              extant still yields an upsert of current truth)
     asof:    write timestamp, informational
 
-Projection: space "mesh_desc", one tuple per id: (id, value) where value is
+Projection: space "mesh_desc", canonical tuple (id, version, value) - the
+rebuild-slice shape owned together with schema.lua + ils/sync/rebuild.py -
+where version is the MeSH release in force (^load("mesh","release"), read
+once per pass; a mesh record with no release in force HOLDS the checkpoint,
+fail-loud: no tuple is ever written with an invented version) and value is
 str(^entity("mesh", id)) or "" when that node holds children but no value;
-the tuple is deleted when data(^entity, ("mesh", id)) == 0 (branch gone).
-This matches the count contract in test_rebuild_identity
-(one tuple per $O(^entity("mesh",w)) walk) and keeps every tuple purely
+the tuple is deleted when data(^entity, ("mesh", id)) == 0 (branch gone;
+single-release semantics: the delete targets (id, version), the tuple this
+daemon maintains - multi-release history/keep decisions belong to the MeSH
+refresh slice that first loads a second release). This matches the count
+contract in test_rebuild_identity (one tuple per $O(^entity("mesh",w))
+walk while a single release is in force) and keeps every tuple purely
 globals-derived (rebuild == identity). Spaces are disposable projections.
+
+Epoch pause (rebuild-vs-sync race, design: pause the daemon during a
+rebuild at current scale): at pass start, if ^syncCtl("pause") exists the
+daemon idles - logs and returns the current checkpoint WITHOUT processing
+or advancing - so the rebuild batch (ils/sync/rebuild.py) owns exclusive
+write access to the projection during a full truncate+rewrite. Records
+appended while paused replay after release (the checkpoint held below
+head) and every projection re-reads current truth per id, so the space
+converges to globals by construction.
 
 Unknown families are skipped but the checkpoint still advances over their
 records (design: cadence-lagged projections later; any late-landing
@@ -57,6 +73,9 @@ SEQ_GLOBAL = "^zchgSeq"
 ENTITY_GLOBAL = "^entity"
 FAMILY = "mesh"
 SPACE = "mesh_desc"
+LOAD_GLOBAL = "^load"
+PAUSE_GLOBAL = "^syncCtl"
+PAUSE_SUB = "pause"
 
 POLL_SECONDS = float(os.environ.get("ILS_SYNC_POLL", "5"))
 TNT_HOST = os.environ.get("TNT_HOST", "127.0.0.1")
@@ -105,14 +124,14 @@ def advance_checkpoint(seq: int) -> int:
     return yottadb.tp(_fence, args=(seq,))
 
 
-def _project_mesh(node_id: str) -> None:
+def _project_mesh(node_id: str, version: str) -> None:
     """Reconcile one mesh id's tuple against ^entity truth (never the record)."""
     if yottadb.data(ENTITY_GLOBAL, (FAMILY, node_id)) == 0:
-        tnt.delete(SPACE, node_id)  # id branch gone: drop the tuple
+        tnt.delete(SPACE, (node_id, version))  # id branch gone: drop the tuple
         return
     v = yottadb.get(ENTITY_GLOBAL, (FAMILY, node_id))
     value = v.decode("utf-8") if v is not None else ""
-    tnt.replace(SPACE, (node_id, value))
+    tnt.replace(SPACE, (node_id, version, value))
 
 
 def sync_pass() -> int:
@@ -125,6 +144,17 @@ def sync_pass() -> int:
     head_v = yottadb.get(SEQ_GLOBAL, ())
     head = int(head_v) if head_v is not None else 0
     applied = cur = get_checkpoint()
+    # Epoch pause: the rebuild batch owns the projection while this exists.
+    if yottadb.get(PAUSE_GLOBAL, (PAUSE_SUB,)) is not None:
+        log.info("sync paused (^syncCtl(\"pause\") set); holding checkpoint at %d", cur)
+        return cur
+    # Version in force for the canonical tuple (never invent one).
+    ver_b = yottadb.get(LOAD_GLOBAL, (FAMILY, "release"))
+    if ver_b is None:
+        log.error("no ^load(\"mesh\",\"release\") in force; holding checkpoint "
+                  "at %d until a MeSH load records it", cur)
+        return cur
+    version = ver_b.decode("utf-8")
     for seq in range(cur + 1, head + 1):
         rec = yottadb.get(CHANGELOG_GLOBAL, (str(seq),))
         if rec is None:
@@ -140,7 +170,7 @@ def sync_pass() -> int:
             break
         if family == FAMILY:
             try:
-                _project_mesh(node_id)
+                _project_mesh(node_id, version)
             except Exception:
                 log.exception("projection failed at seq %d (id %s); "
                               "holding checkpoint at %d", seq, node_id, applied)
