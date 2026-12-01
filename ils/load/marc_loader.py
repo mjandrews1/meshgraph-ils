@@ -1,0 +1,795 @@
+#!/usr/bin/env python3
+r"""marc_loader.py - NLM CatLine/SerLine MARCXML load (Phase 2 catalog slice).
+
+Loads NLM catalog records (CatfilePlus monographs, Serfile serials; the
+two CatLine/SerLine products) into the Phase 2 catalog strata globals.
+Files come from the NLM lease products (ftp.nlm.nih.gov/projects/
+catpluslease/, /projects/serfilelease/) as MARCXML, plain or gzip;
+this loader parses local files (--file, repeatable), it never downloads.
+
+Design contracts honored (recorded decisions, not re-derived here):
+  * Binding ER schema is the authority (ils-design.md):
+      ^entity("serial", <key>)                  = title
+      ^entity("serial", <key>, <attr>[, <n>])  = attribute
+      ^entity("work", "catline:<c_id>")        = title
+      ^entity("agent", "kind~heading~src:c_id")= role
+      ^issn(<norm raw ISSN>)                    = serial key (redirect)
+      ^suc(<serial key>, <seq>)                 = tag~key-or-unresolved~title
+      ^meshEdge(<work|serial key>, <dui>, <ver>) = catalog_indexed
+      ^record("marc", <c_id>)                  = marcxml~<src>~<asof>~<c_id>
+  * LEADER-SOURCE OWNERSHIP: leader pos7 's' is serial processing and is
+    ONLY applied from --source serline; any other pos7 is monograph
+    processing and is ONLY applied from --source catline. A mismatch is
+    skip+WARN-counted, never an abort (the mixed monthlies are 72%
+    monographs by live census). By construction the 27,544-record
+    Serfile/CatfilePlus 001 overlap (live-census, includes 0402304,
+    first record of BOTH base files) can never double-apply: each line
+    owns exactly what its leader says.
+  * Serial identity: the ISSN-L (022$l) is the ONLY ISSN that may key a
+    serial (binding rule). A serial without $l gets a LOCAL key
+    "serline:<c_id>" - record-attached, never merged. RAW 022 forms
+    ($a correct, $y incorrect, $z canceled; $2 is dirty, live-census,
+    ignored) are ^issn REDIRECTS to the serial's key, never keys
+    themselves. A raw-ISSN-keyed serial must never exist (anti-fix).
+  * Works: keyed "catline:<c_id>" ALWAYS; the 010 LCCN is an ATTRIBUTE
+    (live: catplus is 23.2% LCCN'd; the same LCCN even repeats across
+    109 chunk-1 record pairs - it is not a work key). 999$a is stored
+    as "collection" (AUTH/NOC/WDN/HSTAR/KIE/... partner discriminator);
+    999$a IDXDEL records are skip+WARN-counted (index deletes belong to
+    the refresh slice).
+  * Agents are typed, record-scoped evidence, NOT identities: the
+    composite key kind~heading~src:c_id IS the no-identity rule. No
+    ^link, no ^linkIdx, no matching, no cross-source identity (the
+    offline linking job owns all of that). Headings: person = $a (+$c
+    +$d), corporate = $a (+every $b); the skeleton's lc=ind2 flag is
+    dropped (live-dead: author-field ind2 is always blank).
+  * MeSH headings: 6XX with ind2=2 (650 topical, 651 geographic, 655
+    genre; $x subdivisions deferred to the qualifier-enrichment slice)
+    resolve against the MeSH preferred-term reverse map built from
+    ^entity("mesh", <dui>) at load time. Resolved headings write
+    ^meshEdge(...)= "catalog_indexed" (the new indexing status for
+    catalog-recorded indexing; the query gate widens at the serving
+    slice) and ^entity(...,"indexing_status")= "catalog_indexed". An
+    UNRESOLVED heading has no DUI, so no edge is possible: it is kept
+    as typed evidence ^entity(<key>,"unresolved_heading",<n>)=<raw
+    heading>, counted+WARNed (live: 64/65 sampled headings resolve;
+    the miss was a 655 genre term - kept, not dropped).
+  * Succession (780 predecessor / 785 successor): two-phase, because
+    order-in-file must not decide resolvability. Phase 1 loads
+    entities and collects candidates; phase 2 resolves each
+    counterpart AFTER all serials are known: $x (ISSN, live-census the
+    most common), then $w in the "(DLC)   <lccn>" shape. Unresolved
+    counterparts (title-only, or OCoLC-only $w) are kept as EXPLICIT
+    unresolved edges ("785~unresolved~<title>"), counted+WARNed.
+  * ^record("marc", <c_id>) carries the source INSIDE the value, so a
+    c_id arriving from a DIFFERENT source than its existing node is a
+    trusted-source violation and ABORTS (the cross-source guard gives
+    the ownership rule teeth).
+  * Every mesh edge is version-stamped with the MeSH release in force
+    (^load("mesh","release"); binding rule 2). The loader FAILS LOUD
+    before any mutation when no release is in force. A same-day re-run
+    is a no-op (skip-if-unchanged gates, same contract as
+    mesh_loader/pubmed_loader); refresh is additive, nothing is killed.
+  * The citation-serial join (deferred from the PubMed slice, armed by
+    its raw_issn + issn_linking evidence): after a serline load,
+    --join-citations walks ^entity("work", *) and writes
+    ^entity("work", <wid>, "serial") = <resolved serial key> for every
+    PubMed work whose issn_linking (preferred: it IS an ISSN-L) or
+    raw_issn (via ^issn redirects) resolves. Deterministic exact-key,
+    attribute-typed evidence, no ^link; unjoinable evidence is
+    counted+WARNed, never guessed.
+
+Source shape (live-grounded Dec 1 2026, whole-serfile + catplus
+chunk-1 censuses): MARC 21 slim XML with namespace prefix marc:;
+022$l on 49.1% of serials, no-022 on 47.5%; 010 on 34.6% of serials /
+23.2% of catplus; 780 on 42,150 and 785 on 35,491 serials ($t/$w/$x
+all common); 6XX ind2=2 = 286k serial heading instances / 1.19M
+catplus; 999$a census AUTH/NOC/WDN/WTC/ACC/BRF/SMC + partner codes
+HSTAR/KIE/HISTLINE/NASA + IDXDEL in the monthlies; the MeSH RDF URIs
+of the 2017 tech bull are ABSENT from current data (id.nlm.gov never
+appears - not 024, not 650 $0). The parser streams with elem.clear()
+per record (625MB serfilebase; mesh_loader's OOM lesson).
+
+Failure posture: one-shot trusted tool, LOUD (nonzero exit, full
+traceback) - same contract as mesh_loader/pubmed_loader. An abort
+mid-run leaves a partial load that a re-run completes (writes are
+keyed and idempotent).
+"""
+import argparse
+import gzip
+import os
+import re
+import sys
+import time
+import xml.etree.ElementTree as ET
+
+GBLDIR = os.environ.get("ILS_GBLDIR", "/var/lib/yottadb/ols/ils.gld")
+ENTITY_GLOBAL = "^entity"
+ISSN_GLOBAL = "^issn"
+SUC_GLOBAL = "^suc"
+MESHEDGE_GLOBAL = "^meshEdge"
+RECORD_GLOBAL = "^record"
+LOAD_GLOBAL = "^load"
+LOAD_FAMILY = "marc"
+WORK_FAMILY = "work"
+SERIAL_FAMILY = "serial"
+AGENT_FAMILY = "agent"
+MESH_FAMILY = "mesh"
+SOURCES = ("serline", "catline")
+CATALOG_STATUS = "catalog_indexed"
+ISSN_RE = re.compile(r"^\d{4}-?\d{3}[\dX]$")
+LCCN_WS_RE = re.compile(r"\s+")
+DLC_PREFIX_RE = re.compile(r"^\(DLC\)\s*")
+NODEEND = 150156048  # YDB_ERR_NODEEND; subscript_next signals end-of-level
+HEADING_TAGS = ("650", "651", "655")
+PERSON_TAGS = {"100": "main", "700": "added"}
+CORPORATE_TAGS = {"110": "main", "710": "added"}
+
+
+def resolve_ydb_dist():
+    """Known-paths installdir probe (same contract as conftest/deploy)."""
+    import glob
+    candidates = (
+        sorted(glob.glob("/usr/local/lib/yottadb/*"), reverse=True)
+        + sorted(glob.glob("/usr/lib/yottadb/*"), reverse=True)
+        + ["/opt/yottadb/current"]
+    )
+    for d in candidates:
+        if os.path.isfile(os.path.join(d, "ydb")) and os.path.isfile(
+            os.path.join(d, "mumps")
+        ):
+            return d
+    return None
+
+
+def ensure_ydb_env():
+    """Set the full YottaDB env BEFORE the first engine call, then import
+    the binding lazily (tests import this module without the binding)."""
+    d = resolve_ydb_dist()
+    if d is None:
+        raise RuntimeError("cannot resolve ydb installdir (known-paths probe)")
+    os.environ["ydb_dist"] = d
+    os.environ["ydb_gbldir"] = GBLDIR
+    os.environ["ydb_routines"] = "%s %s/utf8 ." % (d, d)
+    import yottadb  # lazy: only after the env is set
+    return yottadb
+
+
+# ------------------------------------------------------------ normalization
+
+def norm_issn(raw):
+    """Raw -> canonical upper-case ISSN shape, or None when not
+    ISSN-shaped (dirty $a values are ignored, counted by the caller)."""
+    v = (raw or "").strip().upper()
+    return v if ISSN_RE.match(v) else None
+
+
+def norm_lccn(raw):
+    """010 $a '  2005028374' -> '2005028374' (strip + collapse spaces)."""
+    return LCCN_WS_RE.sub(" ", (raw or "").strip()).strip()
+
+
+def norm_dlc_w(raw):
+    """780/785 $w '(DLC)   2015243375' -> LCCN, or None for other shapes
+    (live: $w is most often '(OCoLC)...' which is NOT resolvable here)."""
+    v = (raw or "").strip()
+    if not DLC_PREFIX_RE.match(v):
+        return None
+    return norm_lccn(DLC_PREFIX_RE.sub("", v))
+
+
+def clean_title(subs_a, subs_b):
+    """245 title: $a (+ $b) joined, trailing catalog punctuation stripped
+    (final period kept, as in the PubMed title contract)."""
+    parts = [p.strip() for p in (subs_a, subs_b) if p and p.strip()]
+    t = " ".join(parts)
+    return t.rstrip(" /:;,").strip()
+
+
+def trim_heading(raw):
+    """Heading text -> MeSH-comparable form: whitespace collapsed,
+    trailing punctuation (.,;:) removed. NEVER lowercased (MeSH
+    preferred terms are cased; the reverse map is exact-match)."""
+    v = LCCN_WS_RE.sub(" ", (raw or "").strip()).strip()
+    return v.rstrip(".,;:").strip()
+
+
+def agent_heading(kind, field_subs):
+    """Deterministic heading for the composite agent key.
+
+    person: $a (+$c qualifier +$d dates); corporate: $a (+ every $b
+    subordination level). Trailing ',' (MARC's pre-$d delimiter) and
+    the relator $e are NOT part of the heading.
+    """
+    picked = []
+    for code, val in field_subs:
+        if code == "a" or (kind == "corporate" and code == "b") or (
+            kind == "person" and code in ("c", "d")):
+            picked.append(val.strip())
+    return LCCN_WS_RE.sub(" ", " ".join(x for x in picked if x)).rstrip(" ,").strip()
+
+
+def _needs_write(cur, value):
+    """Skip-if-unchanged gate: no ^zchg churn on re-runs."""
+    return cur != value.encode("utf-8")
+
+
+def _walk_level(yottadb, name, subs):
+    """Iterate subscripts of name at the level AFTER subs (YDBTP protocol:
+    subscript_next(name, subs + (cur,)) = $ORDER-style next; "" is the
+    start; NODEEND signals end-of-level)."""
+    cur = ""
+    while True:
+        try:
+            nxt = yottadb.subscript_next(name, subs + (cur,))
+        except yottadb.YDBError as exc:
+            if getattr(exc, "code", None) == NODEEND or NODEEND in repr(exc):
+                return
+            raise
+        if nxt is None:
+            return
+        cur = nxt.decode("utf-8") if isinstance(nxt, bytes) else str(nxt)
+        yield cur
+
+
+def build_mesh_reverse_map(yottadb):
+    """preferred-term -> DUI from ^entity("mesh", <dui>) (mesh_loader
+    stores the preferred term as the core value). Collisions across
+    DUIs are counted and surfaced: the map stays exact-match, last wins
+    is NOT silent."""
+    rev = {}
+    collisions = []
+    for dui in _walk_level(yottadb, ENTITY_GLOBAL, (MESH_FAMILY,)):
+        val = yottadb.get(ENTITY_GLOBAL, (MESH_FAMILY, dui))
+        if val is None:
+            continue
+        term = trim_heading(val.decode("utf-8"))
+        if term in rev and rev[term] != dui:
+            collisions.append((term, rev[term], dui))
+        rev[term] = dui
+    return rev, collisions
+
+
+def resolve_heading(heading, rev):
+    """6XX $a -> DUI or None. Pure (testable without the engine)."""
+    return rev.get(trim_heading(heading))
+
+
+def resolve_counterpart(x_raw, w_raw, issn_map, lccn_map, yottadb=None):
+    """780/785 counterpart -> serial key or None. $x first (ISSN), then
+    $w in the DLC-LCCN shape; both against this run's maps, then the
+    engine's ^issn redirects, then direct serial-key existence. Pure
+    given the maps; the engine probes are optional."""
+    key = None
+    nx = norm_issn(x_raw)
+    if nx is not None:
+        key = issn_map.get(nx)
+    if key is None and nx is not None:
+        if yottadb is not None:
+            got = yottadb.get(ISSN_GLOBAL, (nx,))
+            if got is not None:
+                key = got.decode("utf-8")
+    if key is None and nx is not None:
+        if yottadb is not None and yottadb.get(
+                ENTITY_GLOBAL, (SERIAL_FAMILY, nx)) is not None:
+            key = nx
+    if key is None:
+        dl = norm_dlc_w(w_raw)
+        if dl is not None:
+            key = lccn_map.get(dl)
+    return key
+
+
+def record_key(rec, src):
+    """The entity key this record owns (pure; the anti-fix pins its shape):
+    serial -> the canonical ISSN-L, or the LOCAL key "serline:<cid>"
+    (never a raw ISSN); work -> "<src>:<cid>" ALWAYS."""
+    if rec["kind"] == "serial":
+        return rec["issn_l"] if rec["issn_l"] else "serline:%s" % rec["cid"]
+    return "%s:%s" % (src, rec["cid"])
+
+
+def record_value_or_guard(existing, src, asof, cid):
+    """^record("marc",<cid>) value, with the cross-source guard.
+
+    Returns the value to write; RAISES when an existing node was
+    written by a DIFFERENT source (trusted-source violation - the
+    ownership rule must never silently re-own a record). Pure.
+    """
+    if existing is not None:
+        comps = existing.decode("utf-8").split("~")
+        if len(comps) != 4 or comps[1] != src:
+            raise RuntimeError(
+                "record %s already carries source %r, refusing to re-own "
+                "from %r (trusted-source violation, aborting)"
+                % (cid, comps[1] if len(comps) > 1 else existing, src))
+    return "marcxml~%s~%s~%s" % (src, asof, cid)
+
+
+# ------------------------------------------------------------------ parsing
+
+def _open_stream(path):
+    """Plain or gzip XML stream (lease files ship both)."""
+    f = open(path, "rb")
+    if f.read(2) == b"\x1f\x8b":
+        f.seek(0)
+        return gzip.GzipFile(fileobj=f)
+    f.seek(0)
+    return f
+
+
+def _local(tag):
+    return tag.rsplit("}", 1)[-1]
+
+
+def _datafields(elem):
+    """(tag, ind1, ind2, [(code, text), ...]) in document order."""
+    for f in elem:
+        if _local(f.tag) != "datafield":
+            continue
+        subs = []
+        for s in f:
+            if _local(s.tag) == "subfield":
+                subs.append((s.get("code"), s.text or ""))
+        yield f.get("tag"), f.get("ind1") or " ", f.get("ind2") or " ", subs
+
+
+def _first_control(elem, tag):
+    for c in elem:
+        if _local(c.tag) == "controlfield" and c.get("tag") == tag:
+            return c.text or ""
+    return None
+
+
+def _leader(elem):
+    for c in elem:
+        if _local(c.tag) == "leader":
+            return c.text or ""
+    return None
+
+
+def _sub(subs, code):
+    for c, v in subs:
+        if c == code:
+            return v
+    return None
+
+
+def _sub_all(subs, code):
+    return [v for c, v in subs if c == code]
+
+
+def _route_record(leader, source):
+    """Leader-source ownership: 'serial' | 'work' | None (skip+WARN)."""
+    is_serial = leader[7] == "s"
+    if is_serial and source == "serline":
+        return "serial"
+    if not is_serial and source == "catline":
+        return "work"
+    return None
+
+
+def parse_record(elem, source):
+    """One marc:record -> ("ok", kind, rec) or ("skip", reason, cid).
+
+    LOUD on trusted-source contract violations (empty 001, malformed
+    leader, empty title, heading without $a); counted-and-kept on dirty
+    but survivable data (non-ISSN-shaped 022 values).
+    """
+    leader = _leader(elem)
+    if not leader or len(leader) < 8:
+        raise ValueError("record without a well-formed leader (trusted source, aborting)")
+    cid = _first_control(elem, "001")
+    if not cid or not cid.strip():
+        raise ValueError("record without 001 (trusted source, aborting)")
+    cid = cid.strip()
+
+    kind = _route_record(leader, source)
+
+    issn_l = None
+    raw_issns = []          # every shaped raw form (a/y/z), for redirects
+    bad_issn = 0
+    lccn = None
+    isbn = None
+    collection = None
+    title = None
+    agents = []             # (kind, heading, role)
+    headings = []           # raw 6XX ind2=2 $a texts
+    succession = []         # (tag, x, w, t)
+    for tag, ind1, ind2, subs in _datafields(elem):
+        if tag == "022":
+            for code, val in subs:
+                if code == "l":
+                    if issn_l is None:
+                        nx = norm_issn(val)
+                        if nx is None:
+                            raise ValueError(
+                                "malformed 022$l %r for %s (trusted source, aborting)"
+                                % (val, cid))
+                        issn_l = nx
+                elif code in ("a", "y", "z"):
+                    nx = norm_issn(val)
+                    if nx is None:
+                        bad_issn += 1
+                    elif nx not in raw_issns:
+                        raw_issns.append(nx)
+                # $2 (medium) and any other subfield: ignored (live-census dirty)
+        elif tag == "010":
+            lccn = norm_lccn(_sub(subs, "a") or "") or None
+        elif tag == "020":
+            if isbn is None:
+                a = _sub(subs, "a")
+                if a:
+                    isbn = re.sub(r"\s*\(.*$", "", a).strip() or None
+        elif tag == "245":
+            if title is None:
+                title = clean_title(_sub(subs, "a"), _sub(subs, "b"))
+        elif tag == "999":
+            a = _sub(subs, "a")
+            if a:
+                collection = a.strip()
+        elif tag in PERSON_TAGS:
+            h = agent_heading("person", subs)
+            if h:
+                agents.append(("person", h, PERSON_TAGS[tag]))
+        elif tag in CORPORATE_TAGS:
+            h = agent_heading("corporate", subs)
+            if h:
+                agents.append(("corporate", h, CORPORATE_TAGS[tag]))
+        elif tag in HEADING_TAGS:
+            if ind2 == "2":
+                a = (_sub(subs, "a") or "").strip()
+                if not a:
+                    raise ValueError(
+                        "6XX ind2=2 without $a for %s (trusted source, aborting)" % cid)
+                headings.append(a)
+        elif tag in ("780", "785"):
+            succession.append((tag, _sub(subs, "x"), _sub(subs, "w"), _sub(subs, "t")))
+    if collection == "IDXDEL":
+        return "skip", "idxdel", cid
+    if kind is None:
+        return "skip", "ownership", cid
+    if not title:
+        raise ValueError("record %s without 245 title (trusted source, aborting)" % cid)
+
+    rec = {
+        "cid": cid,
+        "kind": kind,           # "serial" | "work"
+        "title": title,
+        "issn_l": issn_l,       # canonical key form; None -> local key
+        "raw_issns": raw_issns,
+        "bad_issn": bad_issn,
+        "lccn": lccn,
+        "isbn": isbn,
+        "collection": collection,
+        "agents": agents,
+        "headings": headings,
+        "succession": succession,
+    }
+    return "ok", kind, rec
+
+
+def iter_records(stream, source):
+    """Stream parsed records from a MARCXML byte stream.
+
+    A 001 appearing twice within ONE stream is a trusted-source abort
+    here at the parse contract (a c_id re-encountered across files of
+    one run is idempotent under the churn gates, never an abort).
+    elem.clear() after every record: the serfile base is 625MB.
+    """
+    if source not in SOURCES:
+        raise ValueError("unknown source %r (expected one of %s)" % (source, SOURCES))
+    seen = set()
+    for _event, elem in ET.iterparse(stream, events=("end",)):
+        if _local(elem.tag) != "record":
+            continue
+        try:
+            status, kind, payload = parse_record(elem, source)
+            if status == "ok":
+                if payload["cid"] in seen:
+                    raise ValueError(
+                        "duplicate 001 %s within one stream (trusted source, aborting)"
+                        % payload["cid"])
+                seen.add(payload["cid"])
+        finally:
+            elem.clear()
+        yield status, kind, payload
+
+
+# -------------------------------------------------------------- engine writes
+
+def apply_record(rec, src, yottadb, rev, version, asof):
+    """Write one catalog record's globals; returns a stats dict.
+
+    ALLOWED WRITE FAMILIES (anti-fix audit harness relies on this):
+    ^entity("work"|"serial"|"agent", ...), ^issn, ^suc (via the caller's
+    phase 2), ^meshEdge, ^record("marc", ...), ^load("marc", ...).
+    This loader NEVER writes ^link, ^linkIdx, or any identity/merge
+    decision (binding rules; the offline linking job owns those).
+    """
+    stats = {"writes": 0, "skips": 0, "edges": 0, "unresolved": 0,
+             "agents": 0, "redirects": 0, "bad_issn": rec["bad_issn"]}
+
+    def gated_set(name, subs, value):
+        if _needs_write(yottadb.get(name, subs), value):
+            yottadb.set(name, subs, value)
+            stats["writes"] += 1
+        else:
+            stats["skips"] += 1
+
+    if rec["kind"] == "serial":
+        family = SERIAL_FAMILY
+    else:
+        family = WORK_FAMILY
+    key = record_key(rec, src)
+
+    # Cross-source guard BEFORE any mutation of this record (a record
+    # node from another source means the ownership rule is broken).
+    existing = yottadb.get(RECORD_GLOBAL, (LOAD_FAMILY, rec["cid"]))
+    gated_set(RECORD_GLOBAL, (LOAD_FAMILY, rec["cid"]),
+              record_value_or_guard(existing, src, asof, rec["cid"]))
+
+    gated_set(ENTITY_GLOBAL, (family, key), rec["title"])
+    gated_set(ENTITY_GLOBAL, (family, key, "indexing_status"), CATALOG_STATUS)
+    if rec["kind"] == "serial":
+        if rec["raw_issns"]:
+            gated_set(ENTITY_GLOBAL, (family, key, "raw_issn"),
+                      ",".join(rec["raw_issns"]))
+        for raw in rec["raw_issns"]:
+            if raw != key:  # the key form itself is not a redirect
+                gated_set(ISSN_GLOBAL, (raw,), key)
+                stats["redirects"] += 1
+    if rec["lccn"]:
+        gated_set(ENTITY_GLOBAL, (family, key, "lccn"), rec["lccn"])
+    if rec["kind"] == "work" and rec["isbn"]:
+        gated_set(ENTITY_GLOBAL, (family, key, "isbn"), rec["isbn"])
+    if rec["collection"]:
+        gated_set(ENTITY_GLOBAL, (family, key, "collection"), rec["collection"])
+    for kind, heading, role in rec["agents"]:
+        gated_set(ENTITY_GLOBAL,
+                  (AGENT_FAMILY, "~".join((kind, heading, "%s:%s" % (src, rec["cid"])))),
+                  role)
+        stats["agents"] += 1
+    for i, heading in enumerate(rec["headings"], start=1):
+        dui = resolve_heading(heading, rev)
+        if dui is None:
+            gated_set(ENTITY_GLOBAL, (family, key, "unresolved_heading", str(i)),
+                      heading)
+            stats["unresolved"] += 1
+        else:
+            gated_set(MESHEDGE_GLOBAL, (key, dui, version), CATALOG_STATUS)
+            stats["edges"] += 1
+    stats["key"] = key
+    return stats
+
+
+def resolve_successions(candidates, issn_map, lccn_map, yottadb, gated=True):
+    """Phase 2: write ^suc edges after all serials are known.
+
+    candidates: (serial_key, tag, x, w, t) in load order. Unresolved
+    counterparts are kept as EXPLICIT unresolved edges (never dropped).
+    Returns (resolved, unresolved, writes, skips).
+    """
+    seq = {}
+    resolved = unresolved = writes = skips = 0
+
+    def gated_set(name, subs, value):
+        nonlocal writes, skips
+        if _needs_write(yottadb.get(name, subs), value):
+            yottadb.set(name, subs, value)
+            writes += 1
+        else:
+            skips += 1
+
+    for skey, tag, x, w, t in candidates:
+        key = resolve_counterpart(x, w, issn_map, lccn_map, yottadb)
+        n = seq.get(skey, 0) + 1
+        seq[skey] = n
+        title = (t or "").strip().rstrip(" /:;,.").strip()
+        if gated:
+            gated_set(SUC_GLOBAL, (skey, str(n)),
+                      "%s~%s~%s" % (tag, key if key else "unresolved", title))
+        if key:
+            resolved += 1
+        else:
+            unresolved += 1
+    return resolved, unresolved, writes, skips
+
+
+def join_citations(yottadb, issn_map, gated=True):
+    """Post-load pass: join PubMed works to serials by exact key.
+
+    ^entity("work", <wid>, "serial") = <serial key> (attribute-typed
+    evidence; no ^link). Preference: issn_linking (it IS an ISSN-L),
+    then raw_issn via the ^issn redirects. Unjoinable evidence is
+    counted, never guessed. Returns (joined, unjoinable, writes, skips).
+    """
+    joined = unjoinable = writes = skips = 0
+
+    def gated_set(name, subs, value):
+        nonlocal writes, skips
+        if _needs_write(yottadb.get(name, subs), value):
+            yottadb.set(name, subs, value)
+            writes += 1
+        else:
+            skips += 1
+
+    for wid in _walk_level(yottadb, ENTITY_GLOBAL, (WORK_FAMILY,)):
+        key = None
+        linking = yottadb.get(ENTITY_GLOBAL, (WORK_FAMILY, wid, "issn_linking"))
+        if linking is not None:
+            nl = norm_issn(linking.decode("utf-8"))
+            if nl is not None:
+                key = issn_map.get(nl)
+                if key is None:
+                    got = yottadb.get(ISSN_GLOBAL, (nl,))
+                    key = got.decode("utf-8") if got is not None else None
+                if key is None and yottadb.get(
+                        ENTITY_GLOBAL, (SERIAL_FAMILY, nl)) is not None:
+                    key = nl
+        raw = yottadb.get(ENTITY_GLOBAL, (WORK_FAMILY, wid, "raw_issn"))
+        if key is None and raw is not None:
+            for rv in raw.decode("utf-8").split(","):
+                nr = norm_issn(rv)
+                if nr is None:
+                    continue
+                key = issn_map.get(nr)
+                if key is None:
+                    got = yottadb.get(ISSN_GLOBAL, (nr,))
+                    key = got.decode("utf-8") if got is not None else None
+                if key is None and yottadb.get(
+                        ENTITY_GLOBAL, (SERIAL_FAMILY, nr)) is not None:
+                    key = nr
+                if key is not None:
+                    break
+        if key is None:
+            if raw is not None or linking is not None:
+                unjoinable += 1
+            continue
+        if gated:
+            gated_set(ENTITY_GLOBAL, (WORK_FAMILY, wid, "serial"), key)
+        joined += 1
+    return joined, unjoinable, writes, skips
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description="NLM CatLine/SerLine MARCXML load (Phase 2)")
+    ap.add_argument("--source", required=True, choices=SOURCES,
+                    help="which line owns this load (leader-source ownership rule)")
+    ap.add_argument("--file", action="append", default=[],
+                    help="MARCXML/XML.GZ file to load (repeatable; "
+                         "lease files are downloaded separately)")
+    ap.add_argument("--max", type=int, default=0,
+                    help="stop after N APPLIED records (smoke run); 0 = all")
+    ap.add_argument("--join-citations", action="store_true",
+                    help="after a serline load, join PubMed works to serials "
+                         "by exact ISSN key (deterministic, attribute-typed)")
+    args = ap.parse_args(argv)
+    if not args.file:
+        ap.error("--file is required (lease products are local files; "
+                 "this loader never downloads)")
+
+    yottadb = ensure_ydb_env()
+
+    # Version-in-force gate BEFORE any mutation (fail-before-mutation).
+    ver_b = yottadb.get(LOAD_GLOBAL, (MESH_FAMILY, "release"))
+    if ver_b is None:
+        raise RuntimeError(
+            'no ^load("mesh","release") in force: run the MeSH foundation load '
+            "(mesh_loader.py) first - catalog mesh edges are version-stamped "
+            "with the release in force and none may be invented")
+    version = ver_b.decode("utf-8")
+
+    rev, collisions = build_mesh_reverse_map(yottadb)
+    if collisions:
+        print("  WARNING: %d MeSH preferred terms carry more than one DUI "
+              "(exact-match map, last wins): %s"
+              % (len(collisions), collisions[:5]))
+
+    t0 = time.perf_counter()
+    ts = int(time.time())
+    asof = time.strftime("%Y-%m-%d", time.gmtime())
+    src = args.source
+
+    seen = applied = skipped_own = skipped_idx = writes = skips = 0
+    edges = unresolved = agents = redirects = bad_issn = 0
+    issn_map = {}       # norm raw ISSN -> serial key (this run)
+    lccn_map = {}       # serial LCCN -> serial key (this run)
+    candidates = []     # phase-2 succession
+    for path in args.file:
+        with _open_stream(path) as stream:
+            for status, kind, payload in iter_records(stream, src):
+                seen += 1
+                if status == "skip":
+                    if kind == "idxdel":
+                        skipped_idx += 1
+                    else:
+                        skipped_own += 1
+                    continue
+                st = apply_record(payload, src, yottadb, rev, version, asof)
+                writes += st["writes"]
+                skips += st["skips"]
+                edges += st["edges"]
+                unresolved += st["unresolved"]
+                agents += st["agents"]
+                redirects += st["redirects"]
+                bad_issn += st["bad_issn"]
+                key = st["key"]
+                for raw in payload["raw_issns"]:
+                    issn_map.setdefault(raw, key)
+                if payload["issn_l"] and payload["issn_l"] not in issn_map:
+                    issn_map.setdefault(payload["issn_l"], key)
+                if payload["lccn"] and payload["kind"] == "serial":
+                    lccn_map.setdefault(payload["lccn"], key)
+                for tag, x, w, t in payload["succession"]:
+                    candidates.append((key, tag, x, w, t))
+                applied += 1
+                if args.max and applied >= args.max:
+                    break
+        if args.max and applied >= args.max:
+            break
+
+    suc_res = suc_unres = suc_writes = suc_skips = 0
+    if src == "serline":
+        (suc_res, suc_unres, suc_writes,
+         suc_skips) = resolve_successions(candidates, issn_map, lccn_map, yottadb)
+        writes += suc_writes
+        skips += suc_skips
+
+    joined = unjoinable = join_writes = join_skips = 0
+    if src == "serline" and args.join_citations:
+        joined, unjoinable, join_writes, join_skips = join_citations(yottadb, issn_map)
+        writes += join_writes
+        skips += join_skips
+
+    elapsed = time.perf_counter() - t0
+    rate = applied / elapsed if elapsed > 0 else 0.0
+    flag = "partial" if (args.max and applied >= args.max) else "full"
+
+    yottadb.set(LOAD_GLOBAL, (LOAD_FAMILY, "source"), src)
+    yottadb.set(LOAD_GLOBAL, (LOAD_FAMILY, "asof"), str(ts))
+    yottadb.set(LOAD_GLOBAL, (LOAD_FAMILY, "runs", str(ts)),
+                "%s,%d,%d,%d,%d,%d,%d,%d,%d,%.0f/s,%s"
+                % (src, seen, applied, skipped_own, skipped_idx, writes, skips,
+                   edges, agents, rate, flag))
+
+    print("MARC load source=%s" % src)
+    print("  records: seen=%d applied=%d skipped-owner=%d skipped-idxdel=%d (%s)"
+          % (seen, applied, skipped_own, skipped_idx, flag))
+    print("  writes: applied=%d skipped-unchanged=%d mesh-edges=%d "
+          "unresolved-headings=%d agents=%d issn-redirects=%d"
+          % (writes, skips, edges, unresolved, agents, redirects))
+    if src == "serline":
+        print("  succession: resolved=%d unresolved=%d" % (suc_res, suc_unres))
+    if args.join_citations:
+        if src != "serline":
+            print("  WARNING: --join-citations ignored (serials are serline-owned)")
+        else:
+            print("  citation-serial join: joined=%d unjoinable=%d"
+                  % (joined, unjoinable))
+    if bad_issn:
+        print("  WARNING: %d non-ISSN-shaped 022 subfield values ignored "
+              "(dirty $a/$y/$z; $2 medium codes are ignored by design)" % bad_issn)
+    if skipped_own:
+        print("  WARNING: %d records skipped by the leader-source ownership rule "
+              "('%s' does not own their leader pos7; expected in mixed monthlies)"
+              % (skipped_own, src))
+    if skipped_idx:
+        print("  WARNING: %d IDXDEL records skipped (index deletes belong to "
+              "the refresh slice)" % skipped_idx)
+    if unresolved:
+        print("  WARNING: %d headings unresolved against MeSH (kept as "
+              "unresolved_heading evidence, no edge possible)" % unresolved)
+    if suc_unres:
+        print("  WARNING: %d succession counterparts unresolved (kept as "
+              "explicit unresolved edges)" % suc_unres)
+    if unjoinable:
+        print("  WARNING: %d PubMed works carry ISSN evidence that resolves to "
+              "no serial (serial not in this load; a later serline load joins them)"
+              % unjoinable)
+    print("  rate: %.0f/s over %.1fs" % (rate, elapsed))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,372 @@
+"""test_marc_loader.py - parse-contract tests for the CatLine/SerLine loader.
+
+The fixture is REAL MARCXML carved byte-exact from live NLM lease files
+(Dec 1 2026: serfilebase.2026, catplusbase1of4.2026, and the
+serfile.20261101 monthly; see the fixture header for provenance), not a
+hand-typed imitation. It encodes the live-census facts this slice is
+built on: the $a!=$l ISSN redirect, the $a-only and no-022 serials, the
+Serfile/CatfilePlus 001 overlap (0402304, first record of BOTH base
+files, leader 's' inside catplus), IDXDEL in the monthly, multi-level
+corporate headings, and ind2=2 MeSH headings.
+
+The loader is imported lazily by file path (spec_from_file_location)
+so test collection is safe on any machine without YottaDB bindings or
+the guest env: nothing here touches the engine or the network. Engine
+behavior (the ^entity/^issn/^suc/^meshEdge/^record writes, the
+version-in-force gate, the churn gates, the citation join) is exercised
+where those exist: in the guest, by the live load run.
+"""
+import gzip
+import importlib.util
+import io
+import os
+
+import pytest
+
+pytestmark = pytest.mark.phase2
+
+TESTS_DIR = os.path.dirname(os.path.abspath(__file__))
+ILS_DIR = os.path.dirname(TESTS_DIR)
+LOADER_PATH = os.path.join(ILS_DIR, "load", "marc_loader.py")
+FIXTURE = os.path.join(TESTS_DIR, "fixtures", "marc_sample.xml")
+
+# Fixture expectations, pinned against the real records. (001, shape)
+SERLINE = {  # --source serline: applies as serials
+    "100968281": dict(leader_serial=True, issn_l="0022-8621",
+                      raw_issns=["0022-8621"], lccn="33024045",
+                      collection="NOC", n_agents=3, n_headings=0,
+                      succession=[("780", "0275-2700"), ("785", "0149-9114")]),
+    "9918804182806676": dict(leader_serial=True, issn_l="1783-3914",
+                             raw_issns=["2032-7072", "1783-3914"],
+                             lccn="2013257000", collection="AUTH",
+                             n_agents=1, n_headings=3, succession=[]),
+    "0221331": dict(leader_serial=True, issn_l=None, raw_issns=["0543-7369"],
+                    lccn=None, collection="WDN", n_agents=1, n_headings=2,
+                    succession=[]),
+    "101581930": dict(leader_serial=True, issn_l=None, raw_issns=[],
+                      lccn="08004539", collection="AUTH", n_agents=3,
+                      n_headings=5,
+                      succession=[("780", None), ("785", None)]),
+    "0402304": dict(leader_serial=True, issn_l=None, raw_issns=["0413-3951"],
+                    lccn=None, collection="AUTH", n_agents=0, n_headings=2,
+                    succession=[]),
+}
+CATLINE = {  # --source catline: applies as works
+    "101258277": dict(lccn="2005028374", isbn="9781930538160",
+                      collection="AUTH", n_agents=2, n_headings=5),
+    "9918332783906676": dict(lccn=None, isbn=None, collection="HSTAR",
+                             n_agents=1, n_headings=5),
+    "101301923": dict(lccn=None, isbn=None, collection="KIE",
+                      n_agents=1, n_headings=6),
+    "0060754": dict(lccn=None, isbn=None, collection="WDN",
+                    n_agents=1, n_headings=1),
+}
+SERLINE_SKIPS = {  # every leader-non-'s' record in the fixture, by reason
+    "ownership": {"101258277", "9918332783906676", "101301923", "0060754"},
+    "idxdel": {"9919083871106676"}}
+CATLINE_SKIPS = {  # every leader-'s' record in the fixture, by reason
+    "ownership": {"0402304", "100968281", "9918804182806676",
+                  "0221331", "101581930"},
+    "idxdel": {"9919083871106676"}}
+
+
+def _loader():
+    spec = importlib.util.spec_from_file_location("marc_loader", LOADER_PATH)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def _run(mod, source):
+    with open(FIXTURE, "rb") as f:
+        return list(mod.iter_records(f, source))
+
+
+def _expect_value_error(fn, needle=""):
+    try:
+        fn()
+    except ValueError as exc:
+        if needle and needle not in str(exc):
+            raise AssertionError("wrong ValueError: %r" % exc)
+        return
+    raise AssertionError("expected ValueError (trusted source must abort loudly)")
+
+
+def _synth(*fields, leader="00763cas a2200289   4500", cid="1000001"):
+    """Minimal real-shaped MARCXML record for the abort contract tests."""
+    out = ['<record xmlns="http://www.loc.gov/MARC21/slim">',
+           "<leader>%s</leader>" % leader,
+           '<controlfield tag="001">%s</controlfield>' % cid]
+    for tag, ind1, ind2, subs in fields:
+        body = "".join('<subfield code="%s">%s</subfield>' % (c, v)
+                       for c, v in subs)
+        out.append('<datafield tag="%s" ind1="%s" ind2="%s">%s</datafield>'
+                    % (tag, ind1, ind2, body))
+    out.append("</record>")
+    return "".join(out)
+
+
+def _stream(mod, xml, source="serline"):
+    return list(mod.iter_records(io.BytesIO(xml.encode("utf-8")), source))
+
+
+# ------------------------------------------------------------- parse contract
+
+def test_fixture_parses_exact_serline():
+    mod = _loader()
+    got = _run(mod, "serline")
+    oks = {p["cid"]: p for s, k, p in got if s == "ok"}
+    assert len(got) == 10
+    assert set(oks) == set(SERLINE)
+    assert sum(1 for s, k, p in got if s == "ok") == 5
+    for cid, exp in SERLINE.items():
+        rec = oks[cid]
+        assert rec["kind"] == "serial", cid
+        assert rec["issn_l"] == exp["issn_l"], cid
+        assert rec["raw_issns"] == exp["raw_issns"], cid
+        assert rec["lccn"] == exp["lccn"], cid
+        assert rec["collection"] == exp["collection"], cid
+        assert len(rec["agents"]) == exp["n_agents"], cid
+        assert len(rec["headings"]) == exp["n_headings"], cid
+        assert [(t, x) for t, x, w, tt in rec["succession"]] == exp["succession"], cid
+
+
+def test_fixture_parses_exact_catline():
+    mod = _loader()
+    got = _run(mod, "catline")
+    oks = {p["cid"]: p for s, k, p in got if s == "ok"}
+    assert sum(1 for s, k, p in got if s == "ok") == 4
+    assert set(oks) == set(CATLINE)
+    for cid, exp in CATLINE.items():
+        rec = oks[cid]
+        assert rec["kind"] == "work", cid
+        assert rec["lccn"] == exp["lccn"], cid
+        assert rec["isbn"] == exp["isbn"], cid
+        assert rec["collection"] == exp["collection"], cid
+        assert len(rec["agents"]) == exp["n_agents"], cid
+        assert len(rec["headings"]) == exp["n_headings"], cid
+
+
+def test_fixture_skips_by_reason():
+    mod = _loader()
+    for source, exp_skips in (("serline", SERLINE_SKIPS), ("catline", CATLINE_SKIPS)):
+        skips = {}
+        for s, kind, cid in _run(mod, source):
+            if s == "skip":
+                # skip yields ("skip", reason, cid): the reason is precise
+                # (IDXDEL fires before the ownership check)
+                skips.setdefault(kind, set()).add(cid)
+        assert skips == exp_skips, (source, skips)
+
+
+def test_leader_source_ownership_rule():
+    mod = _loader()
+    # 0402304: leader 's', first record of BOTH base files (live census).
+    # serline owns it; catline skips it. The 27,544-record overlap can
+    # never double-apply because each line applies only its own leader.
+    ser = {p["cid"]: p for s, k, p in _run(mod, "serline") if s == "ok"}
+    cat = {p["cid"]: p for s, k, p in _run(mod, "catline") if s == "ok"}
+    assert "0402304" in ser and "0402304" not in cat
+    assert "0060754" in cat and "0060754" not in ser
+    assert mod._route_record("00763cas a2200289   4500", "serline") == "serial"
+    assert mod._route_record("00763cas a2200289   4500", "catline") is None
+    assert mod._route_record("01378pam a22003614a 4500", "catline") == "work"
+    assert mod._route_record("01378pam a22003614a 4500", "serline") is None
+
+
+def test_record_key_shapes_anti_fix():
+    mod = _loader()
+    ser = {p["cid"]: p for s, k, p in _run(mod, "serline") if s == "ok"}
+    cat = {p["cid"]: p for s, k, p in _run(mod, "catline") if s == "ok"}
+    # serial keys: ISSN-L form or LOCAL cid form; NEVER a raw $a ISSN
+    assert mod.record_key(ser["100968281"], "serline") == "0022-8621"
+    assert mod.record_key(ser["9918804182806676"], "serline") == "1783-3914"
+    assert mod.record_key(ser["0221331"], "serline") == "serline:0221331"
+    assert mod.record_key(ser["101581930"], "serline") == "serline:101581930"
+    # work keys: source-scoped ALWAYS; the LCCN is never a key
+    assert mod.record_key(cat["101258277"], "catline") == "catline:101258277"
+    assert not any(mod.record_key(r, "catline") == r["lccn"]
+                   for r in cat.values() if r["lccn"])
+
+
+def test_agents_typed_evidence_no_identity():
+    mod = _loader()
+    cat = {p["cid"]: p for s, k, p in _run(mod, "catline") if s == "ok"}
+    a = {(k, h): role for k, h, role in cat["101258277"]["agents"]}
+    assert a == {("person", "Wendler, M. Cecilia."): "added",
+                 ("corporate", "Sigma Theta Tau International."): "added"}
+    # multi-level corporate heading: $a + every $b
+    b = {h for k, h, r in cat["101301923"]["agents"]}
+    assert b == {"United States. Congress. Senate."}
+    # main vs added roles; dates $d and qualifier $c stay in the heading
+    ser = {p["cid"]: p for s, k, p in _run(mod, "serline") if s == "ok"}
+    a2 = {(k, h): role for k, h, role in ser["100968281"]["agents"]}
+    assert ("person", "Mechem, Kirke, 1889-") in a2
+    assert ("corporate", "Kansas State Historical Society.") in a2
+    a3 = {(k, h): role for k, h, role in ser["0221331"]["agents"]}
+    # LIVE-BYTES FACT: NLM MARCXML carries NFD (decomposed) Unicode -
+    # the fixture's "México" is e + combining accent, not NFC. Evidence
+    # is stored byte-faithful; no silent unicode normalization.
+    import unicodedata
+    assert a3 == {("corporate",
+                   unicodedata.normalize("NFD", "Colegio de México.")): "main"}
+
+
+def test_headings_ind2_gate_and_resolution():
+    mod = _loader()
+    ser = {p["cid"]: p for s, k, p in _run(mod, "serline") if s == "ok"}
+    # ind2=2 only; the 650[12] 'Vital Statistics' of 101581930 counts,
+    # ind1 is irrelevant
+    assert ser["101581930"]["headings"] == [
+        "Vital Statistics", "Demography", "Italy", "Statistics", "Tables"]
+    assert ser["0402304"]["headings"] == ["Pediatrics", "Periodical"]
+    # resolution is exact-match on the trimmed term, never a guess
+    rev = {"Software": "D012984", "Demography": "D003733"}
+    assert mod.resolve_heading("Software.", rev) == "D012984"
+    assert mod.resolve_heading("Demography", rev) == "D003733"
+    assert mod.resolve_heading("Periodical", rev) is None
+    assert mod.trim_heading(" Statistics. ") == "Statistics"
+
+
+def test_record_node_value_and_cross_source_guard():
+    mod = _loader()
+    assert mod.record_value_or_guard(None, "serline", "2026-12-01", "X") == \
+        "marcxml~serline~2026-12-01~X"
+    old = b"marcxml~serline~2026-11-30~X"
+    assert mod.record_value_or_guard(old, "serline", "2026-12-01", "X") == \
+        "marcxml~serline~2026-12-01~X"  # same source: churn-gated update
+    try:
+        mod.record_value_or_guard(b"marcxml~catline~2026-11-30~X",
+                                  "serline", "2026-12-01", "X")
+        raise AssertionError("cross-source re-own must abort")
+    except RuntimeError as exc:
+        assert "trusted-source violation" in str(exc)
+
+
+def test_succession_counterpart_resolution_pure():
+    mod = _loader()
+    issn_map = {"0149-9114": "0149-9114", "0543-7369": "serline:0221331"}
+    lccn_map = {"2015243375": "serline:100968281"}
+    # $x resolves first
+    assert mod.resolve_counterpart("0149-9114", None, issn_map, lccn_map) == "0149-9114"
+    # $x via a redirect (not the key form itself)
+    assert mod.resolve_counterpart("0543-7369", None, issn_map, lccn_map) == \
+        "serline:0221331"
+    # no $x: DLC $w resolves by LCCN
+    assert mod.resolve_counterpart(None, "(DLC)   2015243375", issn_map, lccn_map) == \
+        "serline:100968281"
+    # OCoLC $w is NOT resolvable here; neither is title-only
+    assert mod.resolve_counterpart(None, "(OCoLC)921387401", issn_map, lccn_map) is None
+    assert mod.resolve_counterpart(None, None, issn_map, lccn_map) is None
+    # unshaped $x never resolves
+    assert mod.resolve_counterpart("(OCoLC)1755021", None, issn_map, lccn_map) is None
+
+
+def test_norm_helpers_real_bytes():
+    mod = _loader()
+    assert mod.norm_issn(" 0022-8621 ") == "0022-8621"
+    assert mod.norm_issn("1526-632x") == "1526-632X"
+    assert mod.norm_issn("(DNLM)C29360000(s)") is None
+    assert mod.norm_issn(None) is None
+    assert mod.norm_lccn("  2005028374") == "2005028374"
+    assert mod.norm_lccn("   33024045 ") == "33024045"
+    assert mod.norm_dlc_w("(DLC)   2015243375") == "2015243375"
+    assert mod.norm_dlc_w("(OCoLC)3578697") is None
+    # 245 $a + $b, trailing catalog punctuation stripped, period kept
+    assert mod.clean_title("The heART of nursing :",
+                           "expressions of creative art in nursing /") == \
+        "The heART of nursing : expressions of creative art in nursing"
+    assert mod.clean_title("The Kansas historical quarterly.", None) == \
+        "The Kansas historical quarterly."
+
+
+def test_gzip_stream_accepted():
+    mod = _loader()
+    buf = io.BytesIO()
+    with open(FIXTURE, "rb") as f:
+        with gzip.GzipFile(fileobj=buf, mode="wb") as z:
+            z.write(f.read())
+    buf.seek(0)
+    with gzip.GzipFile(fileobj=buf) as z:
+        got = list(mod.iter_records(z, "serline"))
+    assert sum(1 for s, k, p in got if s == "ok") == 5
+
+
+def test_churn_gate():
+    mod = _loader()
+    assert mod._needs_write(None, "x") is True
+    assert mod._needs_write(b"x", "x") is False
+    assert mod._needs_write(b"y", "x") is True
+
+
+# ------------------------------------------------------- abort + skip contract
+
+def test_malformed_leader_aborts():
+    mod = _loader()
+    _expect_value_error(
+        lambda: _stream(mod, _synth(leader="short")), "well-formed leader")
+
+
+def test_missing_001_aborts():
+    mod = _loader()
+    xml = ('<record xmlns="http://www.loc.gov/MARC21/slim">'
+           "<leader>00763cas a2200289   4500</leader>"
+           '<datafield tag="245" ind1="0" ind2="0">'
+           '<subfield code="a">T.</subfield></datafield></record>')
+    _expect_value_error(lambda: _stream(mod, xml), "without 001")
+
+
+def test_missing_title_aborts():
+    mod = _loader()
+    _expect_value_error(
+        lambda: _stream(mod, _synth()), "without 245 title")
+
+
+def test_heading_without_subfield_a_aborts():
+    mod = _loader()
+    xml = _synth(("245", "0", "0", [("a", "T.")]),
+                 ("650", " ", "2", [("x", "no $a")]))
+    _expect_value_error(lambda: _stream(mod, xml), "without $a")
+
+
+def test_malformed_issn_l_aborts():
+    mod = _loader()
+    xml = _synth(("245", "0", "0", [("a", "T.")]),
+                 ("022", " ", " ", [("a", "0022-8621"), ("l", "(DNLM)JUNK")]))
+    _expect_value_error(lambda: _stream(mod, xml), "malformed 022$l")
+
+
+def test_dirty_raw_issn_counted_not_fatal():
+    mod = _loader()
+    xml = _synth(("245", "0", "0", [("a", "T.")]),
+                 ("022", " ", " ",
+                  [("a", "0022-8621"), ("a", "(DNLM)C29360000(s)")]))
+    got = _stream(mod, xml)
+    assert len(got) == 1 and got[0][0] == "ok"
+    assert got[0][2]["bad_issn"] == 1
+    assert got[0][2]["raw_issns"] == ["0022-8621"]
+
+
+def test_duplicate_cid_within_stream_aborts():
+    mod = _loader()
+    xml = ('<collection xmlns="http://www.loc.gov/MARC21/slim">'
+           + _synth(("245", "0", "0", [("a", "T.")]))
+           + _synth(("245", "0", "0", [("a", "T2.")]))
+           + "</collection>")
+    _expect_value_error(lambda: _stream(mod, xml), "duplicate 001")
+
+
+def test_idxdel_and_ownership_skip_reasons():
+    mod = _loader()
+    # IDXDEL fires first: the reason is precise even when the monthly
+    # record is ALSO ownership-mismatched (dam inside a serline load)
+    xml = _synth(("245", "0", "0", [("a", "T.")]),
+                 ("999", " ", " ", [("a", "IDXDEL")]),
+                 leader="01072dam a22003373i 4500")
+    got = _stream(mod, xml, "serline")
+    assert got == [("skip", "idxdel", "1000001")]
+    # ownership skip, same shape without IDXDEL
+    xml2 = _synth(("245", "0", "0", [("a", "T.")]),
+                  ("999", " ", " ", [("a", "WDN")]),
+                  leader="01072dam a22003373i 4500")
+    assert _stream(mod, xml2, "serline") == [("skip", "ownership", "1000001")]

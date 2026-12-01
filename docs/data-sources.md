@@ -43,9 +43,35 @@ is self-contained.
 - Catalog Record Data (CatLine/SerLine upstream):
   https://www.nlm.nih.gov/databases/download/catalog.html
   Catfile, CatfilePlus, and Serfile in NLMXML, MARCXML, and MARC 21.
-  Searchable via LocatorPlus / NLM Catalog. Since the 2021 MARC
-  republishing, the MeSH RDF URI rides in the 024 field of MeSH MARC
-  records, so MARC-sourced records can key on descriptor URIs directly.
+  Searchable via LocatorPlus / NLM Catalog. (Correction, live-verified
+  Dec 1 2026: id.nlm.gov URIs appear nowhere in current catalog lease
+  data, not in 024 and not in 650/651/655 $0; the 2017 technical
+  bulletin placed them in $0, never 024, and current files dropped
+  them. The lease-products bullet below records what the data
+  actually carries.)
+
+- Catalog lease products (live-verified Dec 1 2026:
+  https://ftp.nlm.nih.gov/projects/serfilelease/ and
+  https://ftp.nlm.nih.gov/projects/catpluslease/): the same catalog
+  records as the download page, plus month-dated snapshots
+  (serfile.YYYYMMDD.marcxml.xml; the IDXDEL delete notifications ship
+  in every product's monthly). serfilebase.2026.marcxml.xml:
+  625,567,286 bytes, 150,942 records, zero duplicate 001s; 022$l on
+  49.1 percent, no 022 at all on 47.5 percent, 010 LCCN on 34.6
+  percent; 780 fields on 42,150 records and 785 on 35,491, so
+  succession is large and partly resolvable via $x and (DLC) $w.
+  catplusbase1of4.2026.marcxml.xml: 1,591,516,655 bytes, 388,153
+  records; leader am 82 percent / as 7 percent / aa 5.8 percent; ISBN
+  on 70.3 percent, LCCN on 23.2 percent; 27,544 001s shared with
+  serfile (the serials inside catplus ARE the serfile records), and
+  LCCN is not a unique work key (worst LCCN repeats across 9
+  records). The monthlies are mixed: 72 percent monographs plus
+  999$a IDXDEL deletion stubs (753 in Nov 2026, global). The host
+  honors only a leading Range (bytes=0-N), so loaders download whole
+  files. With no URIs in the data, ils/load/marc_loader.py resolves
+  6XX ind2=2 heading text against the loaded MeSH release via an
+  in-memory preferred-term reverse map (64/65 exact hits on a live
+  lookup sample; the miss was a 655 genre term).
 
 - MEDLINE/PubMed Baseline Repository: https://mbr.nlm.nih.gov/
   Historical yearly baselines plus MeSH heading usage-history files
@@ -163,7 +189,9 @@ is self-contained.
   moves daily while the annual XML/MARC production year is what
   year-end processing keys on; SCR records update daily in every format.
 - Descriptor URIs from the MeSH RDF portal are the descriptor identity
-  keys; the MARC 024 embedding gives MARC-sourced records the same key.
+  keys. Catalog MARC ships no URIs (corrected Dec 1 2026, see the
+  catalog bullets under NLM sources), so MARC-sourced headings resolve
+  to DUIs against the loaded MeSH release at load time.
 - Per-source refresh policy and as-of timestamps are design requirements
   (MeSH RDF daily, PubMed daily updates, MARC slow, preprints crawled by
   date interval, RWDB CSV every working day).

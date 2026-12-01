@@ -1,0 +1,997 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  meshgraph-ils MARC fixture (CatLine/SerLine loader slice), carved
+  byte-exact from live NLM lease files, Dec 1 2026. NOT hand-typed.
+
+  Provenance (HTTP Range fetches, bytes=0-N honored by ftp.nlm.nih.gov):
+    serfilebase.2026.marcxml.xml      bytes 0..1200000  (head window)
+    catplusbase1of4.2026.marcxml.xml bytes 0..1200000  (head window)
+    serfile.20261101.marcxml.xml     bytes 0..3000000  (monthly snapshot)
+
+  Records (001, source, shape covered):
+    100968281         serfilebase   serial with 022$l + 780/785 (both $x)
+    9918804182806676  serfilebase   serial with 022 $a != $l (redirect proof)
+    0221331           serfilebase   serial with $a only, no $l (local key, WDN)
+    101581930         serfilebase   serial with no 022 at all + 780/785
+                                    without $x (unresolved succession)
+    101258277         catplusbase1  monograph, 010 LCCN, 020 ISBN, 700 person,
+                                    710 corporate, 650 ind2=2 (AUTH)
+    9918332783906676  catplusbase1  monograph, no 010, 655 genre, 710 (HSTAR)
+    101301923         catplusbase1  monograph, 655 Legislation, multi-level 710
+                                    (KIE)
+    0402304           catplusbase1  leader pos7 's' INSIDE catplus (the real
+                                    serfile/catplus c_id overlap; ownership
+                                    skip by construction)
+    9919083871106676  serfile monthly  monograph, 999$a IDXDEL (index delete)
+    0060754           serfile monthly  monograph, not IDXDEL (ownership skip
+                                    in a serline load)
+
+  Loaded with source=serline: 5 serials apply (incl. 0402304, which
+  really is a Serfile record); 0060754 and the IDXDEL record skip
+  (leader pos7 m / index delete). Loaded with source=catline: 4
+  monographs apply (incl. 0060754); 0402304 and the IDXDEL record
+  skip. The serfile/catplus c_id overlap is thus exercised in BOTH
+  directions: each line applies only what its leader owns.
+-->
+<marc:collection xmlns:marc="http://www.loc.gov/MARC21/slim">
+<marc:record xmlns:marc="http://www.loc.gov/MARC21/slim">
+  <marc:leader>01520nas a2200445   4500</marc:leader>
+  <marc:controlfield tag="001">100968281</marc:controlfield>
+  <marc:controlfield tag="003">DNLM</marc:controlfield>
+  <marc:controlfield tag="005">20240609021905.0</marc:controlfield>
+  <marc:controlfield tag="008">751012d19311977ksuqr p       0   a0eng  </marc:controlfield>
+  <marc:datafield tag="010" ind1=" " ind2=" ">
+    <marc:subfield code="a">   33024045 </marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="019" ind1=" " ind2=" ">
+    <marc:subfield code="a">1301751</marc:subfield>
+    <marc:subfield code="a">4571961</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="022" ind1="0" ind2=" ">
+    <marc:subfield code="a">0022-8621</marc:subfield>
+    <marc:subfield code="l">0022-8621</marc:subfield>
+    <marc:subfield code="2">1</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="030" ind1=" " ind2=" ">
+    <marc:subfield code="a">KSHQAF</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="035" ind1=" " ind2=" ">
+    <marc:subfield code="a">(OCoLC)01695105</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="035" ind1=" " ind2=" ">
+    <marc:subfield code="z">(OCoLC)1301751</marc:subfield>
+    <marc:subfield code="z">(OCoLC)4571961</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="040" ind1=" " ind2=" ">
+    <marc:subfield code="a">DNLM</marc:subfield>
+    <marc:subfield code="c">DNLM</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="042" ind1=" " ind2=" ">
+    <marc:subfield code="a">nsdp</marc:subfield>
+    <marc:subfield code="a">lc</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="043" ind1=" " ind2=" ">
+    <marc:subfield code="a">n-us-ks</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="210" ind1="1" ind2="0">
+    <marc:subfield code="a">Kans Hist Q</marc:subfield>
+    <marc:subfield code="2">DNLM</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="210" ind1="0" ind2=" ">
+    <marc:subfield code="a">Kans. hist. q.</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="222" ind1=" " ind2="4">
+    <marc:subfield code="a">The Kansas historical quarterly</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="245" ind1="0" ind2="4">
+    <marc:subfield code="a">The Kansas historical quarterly.</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="246" ind1="0" ind2="3">
+    <marc:subfield code="a">Kansas historical collections</marc:subfield>
+    <marc:subfield code="f">1931-</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="260" ind1=" " ind2=" ">
+    <marc:subfield code="a">[Topeka,</marc:subfield>
+    <marc:subfield code="b">Kansas State Historical Society]</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="300" ind1=" " ind2=" ">
+    <marc:subfield code="a">43 v.</marc:subfield>
+    <marc:subfield code="b">ill.</marc:subfield>
+    <marc:subfield code="c">24 cm.</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="336" ind1=" " ind2=" ">
+    <marc:subfield code="a">text</marc:subfield>
+    <marc:subfield code="b">txt</marc:subfield>
+    <marc:subfield code="2">rdacontent</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="337" ind1=" " ind2=" ">
+    <marc:subfield code="a">unmediated</marc:subfield>
+    <marc:subfield code="b">n</marc:subfield>
+    <marc:subfield code="2">rdamedia</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="338" ind1=" " ind2=" ">
+    <marc:subfield code="a">volume</marc:subfield>
+    <marc:subfield code="b">nc</marc:subfield>
+    <marc:subfield code="2">rdacarrier</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="362" ind1="0" ind2=" ">
+    <marc:subfield code="a">v. 1-43; Nov. 1931-winter 1977.</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="500" ind1=" " ind2=" ">
+    <marc:subfield code="a">Editors: 1931-&lt;Nov. 1932&gt; K. Mechem, J. C. Malin.</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="510" ind1="0" ind2=" ">
+    <marc:subfield code="9">0</marc:subfield>
+    <marc:subfield code="a">MEDLINE</marc:subfield>
+    <marc:subfield code="b">Selected citations only</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="510" ind1="0" ind2=" ">
+    <marc:subfield code="9">0</marc:subfield>
+    <marc:subfield code="a">PubMed</marc:subfield>
+    <marc:subfield code="b">Selected citations only</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="555" ind1=" " ind2=" ">
+    <marc:subfield code="a">Vols. 1-33, 1931-67.  1 v.</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="700" ind1="1" ind2=" ">
+    <marc:subfield code="a">Mechem, Kirke,</marc:subfield>
+    <marc:subfield code="d">1889-,</marc:subfield>
+    <marc:subfield code="e">ed.</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="700" ind1="1" ind2=" ">
+    <marc:subfield code="a">Malin, James Claude,</marc:subfield>
+    <marc:subfield code="d">1893-,</marc:subfield>
+    <marc:subfield code="e">ed.</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="710" ind1="2" ind2=" ">
+    <marc:subfield code="a">Kansas State Historical Society.</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="780" ind1="0" ind2="0">
+    <marc:subfield code="a">Kansas State Historical Society.</marc:subfield>
+    <marc:subfield code="t">Collections of the Kansas State Historical Society</marc:subfield>
+    <marc:subfield code="x">0275-2700</marc:subfield>
+    <marc:subfield code="g">1910-1928</marc:subfield>
+    <marc:subfield code="w">(OCoLC)1755021</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="785" ind1="0" ind2="2">
+    <marc:subfield code="t">Kansas history</marc:subfield>
+    <marc:subfield code="x">0149-9114</marc:subfield>
+    <marc:subfield code="w">(OCoLC)3578697</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="950" ind1=" " ind2="0">
+    <marc:subfield code="a">Kansas</marc:subfield>
+    <marc:subfield code="x">History</marc:subfield>
+    <marc:subfield code="x">Periodicals.</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="999" ind1=" " ind2=" ">
+    <marc:subfield code="a">NOC</marc:subfield>
+  </marc:datafield>
+</marc:record>
+<marc:record xmlns:marc="http://www.loc.gov/MARC21/slim">
+  <marc:leader>02039nas a2200517 a 4500</marc:leader>
+  <marc:controlfield tag="001">9918804182806676</marc:controlfield>
+  <marc:controlfield tag="003">DNLM</marc:controlfield>
+  <marc:controlfield tag="005">20240703132550.0</marc:controlfield>
+  <marc:controlfield tag="006">m     o  d        </marc:controlfield>
+  <marc:controlfield tag="007">cr#|||||||||||</marc:controlfield>
+  <marc:controlfield tag="008">111206c20079999pauqr poo     0    0eng  </marc:controlfield>
+  <marc:datafield tag="010" ind1=" " ind2=" ">
+    <marc:subfield code="a">  2013257000</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="019" ind1=" " ind2=" ">
+    <marc:subfield code="a">1125478022</marc:subfield>
+    <marc:subfield code="a">1136205121</marc:subfield>
+    <marc:subfield code="a">1162541642</marc:subfield>
+    <marc:subfield code="a">1241959627</marc:subfield>
+    <marc:subfield code="a">1259222789</marc:subfield>
+    <marc:subfield code="a">1269042086</marc:subfield>
+    <marc:subfield code="a">1294170964</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="022" ind1=" " ind2=" ">
+    <marc:subfield code="a">2032-7072</marc:subfield>
+    <marc:subfield code="l">1783-3914</marc:subfield>
+    <marc:subfield code="9">EY</marc:subfield>
+    <marc:subfield code="7">(Electronic)</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="022" ind1=" " ind2=" ">
+    <marc:subfield code="a">1783-3914</marc:subfield>
+    <marc:subfield code="9">PN</marc:subfield>
+    <marc:subfield code="7">(Print)</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="035" ind1=" " ind2=" ">
+    <marc:subfield code="a">(OCoLC)771873761</marc:subfield>
+    <marc:subfield code="z">(OCoLC)1125478022</marc:subfield>
+    <marc:subfield code="z">(OCoLC)1136205121</marc:subfield>
+    <marc:subfield code="z">(OCoLC)1162541642</marc:subfield>
+    <marc:subfield code="z">(OCoLC)1241959627</marc:subfield>
+    <marc:subfield code="z">(OCoLC)1259222789</marc:subfield>
+    <marc:subfield code="z">(OCoLC)1269042086</marc:subfield>
+    <marc:subfield code="z">(OCoLC)1294170964</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="040" ind1=" " ind2=" ">
+    <marc:subfield code="a">DNLM</marc:subfield>
+    <marc:subfield code="c">DNLM</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="042" ind1=" " ind2=" ">
+    <marc:subfield code="a">pcc</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="060" ind1="0" ind2="0">
+    <marc:subfield code="a">W1</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="210" ind1="1" ind2="0">
+    <marc:subfield code="a">Eur J Oncol Pharm</marc:subfield>
+    <marc:subfield code="2">DNLM</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="210" ind1="0" ind2=" ">
+    <marc:subfield code="a">Eur. J. Oncol. Pharm.</marc:subfield>
+    <marc:subfield code="b">(Online)</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="222" ind1=" " ind2="0">
+    <marc:subfield code="a">European Journal of Oncology Pharmacy</marc:subfield>
+    <marc:subfield code="b">(Online)</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="245" ind1="0" ind2="0">
+    <marc:subfield code="a">European journal of oncology pharmacy.</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="246" ind1="1" ind2="3">
+    <marc:subfield code="a">EJOP</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="260" ind1=" " ind2=" ">
+    <marc:subfield code="a">[Mol, Belgium] :</marc:subfield>
+    <marc:subfield code="b">[Pharma Publishing &amp; Media Europe]</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="264" ind1="3" ind2="1">
+    <marc:subfield code="3">&lt;2018-&gt; :</marc:subfield>
+    <marc:subfield code="a">[Philadelphia, PA] :</marc:subfield>
+    <marc:subfield code="b">Wolters Kluwer Health Inc.</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="300" ind1=" " ind2=" ">
+    <marc:subfield code="a">1 online resource</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="310" ind1=" " ind2=" ">
+    <marc:subfield code="a">Quarterly,</marc:subfield>
+    <marc:subfield code="b">&lt;2018&gt;-</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="321" ind1=" " ind2=" ">
+    <marc:subfield code="a">Three issues a year,</marc:subfield>
+    <marc:subfield code="b">2010-&lt;2017&gt;</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="321" ind1=" " ind2=" ">
+    <marc:subfield code="a">Two issues a year,</marc:subfield>
+    <marc:subfield code="b">2007-2009</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="336" ind1=" " ind2=" ">
+    <marc:subfield code="a">text</marc:subfield>
+    <marc:subfield code="b">txt</marc:subfield>
+    <marc:subfield code="2">rdacontent</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="337" ind1=" " ind2=" ">
+    <marc:subfield code="a">computer</marc:subfield>
+    <marc:subfield code="b">c</marc:subfield>
+    <marc:subfield code="2">rdamedia</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="338" ind1=" " ind2=" ">
+    <marc:subfield code="a">online resource</marc:subfield>
+    <marc:subfield code="b">cr</marc:subfield>
+    <marc:subfield code="2">rdacarrier</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="362" ind1="1" ind2=" ">
+    <marc:subfield code="a">Began with vol. 1, issue 1 (2007).</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="510" ind1="0" ind2=" ">
+    <marc:subfield code="9">0</marc:subfield>
+    <marc:subfield code="a">PubMed</marc:subfield>
+    <marc:subfield code="b">Selected citations only</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="525" ind1=" " ind2=" ">
+    <marc:subfield code="a">Supplements accompany some issues.</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="530" ind1=" " ind2=" ">
+    <marc:subfield code="a">Also issued in print.</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="550" ind1=" " ind2=" ">
+    <marc:subfield code="a">Official journal of the European Society of Oncology Pharmacy (ESOP).</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="588" ind1="0" ind2=" ">
+    <marc:subfield code="a">Vol. 1, issue 1 (2007); title from cover image (publisher's Web site, viewed Jan. 3, 2013).</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="588" ind1="1" ind2=" ">
+    <marc:subfield code="a">Volume 7, issue 1 (January/March 2024) (viewed June 21, 2024).</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="650" ind1="1" ind2="2">
+    <marc:subfield code="a">Neoplasms</marc:subfield>
+    <marc:subfield code="x">drug therapy</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="650" ind1="2" ind2="2">
+    <marc:subfield code="a">Antineoplastic Agents</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="655" ind1=" " ind2="2">
+    <marc:subfield code="a">Periodical</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="710" ind1="2" ind2=" ">
+    <marc:subfield code="a">European Society of Oncology Pharmacy.</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="856" ind1="4" ind2="0">
+    <marc:subfield code="u">https://journals.lww.com/ejop/pages/default.aspx</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="999" ind1=" " ind2=" ">
+    <marc:subfield code="a">AUTH</marc:subfield>
+  </marc:datafield>
+</marc:record>
+<marc:record xmlns:marc="http://www.loc.gov/MARC21/slim">
+  <marc:leader>00742cas a2200289   4500</marc:leader>
+  <marc:controlfield tag="001">0221331</marc:controlfield>
+  <marc:controlfield tag="003">DNLM</marc:controlfield>
+  <marc:controlfield tag="005">20240610032740.0</marc:controlfield>
+  <marc:controlfield tag="008">691112d196119uumx fr p       0||| 0spa  </marc:controlfield>
+  <marc:datafield tag="022" ind1=" " ind2=" ">
+    <marc:subfield code="a">0543-7369</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="035" ind1=" " ind2=" ">
+    <marc:subfield code="a">(DNLM)B28940000(s)</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="035" ind1=" " ind2=" ">
+    <marc:subfield code="a">(OCoLC)50375075</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="040" ind1=" " ind2=" ">
+    <marc:subfield code="a">DNLM</marc:subfield>
+    <marc:subfield code="c">DNLM</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="060" ind1="1" ind2="0">
+    <marc:subfield code="a">LE 7.M368</marc:subfield>
+    <marc:subfield code="b">A2</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="110" ind1="2" ind2=" ">
+    <marc:subfield code="a">Colegio de México.</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="245" ind1="1" ind2="0">
+    <marc:subfield code="a">Boletín semestral.</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="246" ind1="3" ind2="0">
+    <marc:subfield code="a">Boletín semestral, el Colegio de México</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="260" ind1=" " ind2=" ">
+    <marc:subfield code="a">México</marc:subfield>
+    <marc:subfield code="c">[1961-19--?]</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="300" ind1=" " ind2=" ">
+    <marc:subfield code="a">v.</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="310" ind1=" " ind2=" ">
+    <marc:subfield code="a">Semiannual</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="336" ind1=" " ind2=" ">
+    <marc:subfield code="a">text</marc:subfield>
+    <marc:subfield code="b">txt</marc:subfield>
+    <marc:subfield code="2">rdacontent</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="337" ind1=" " ind2=" ">
+    <marc:subfield code="a">unmediated</marc:subfield>
+    <marc:subfield code="b">n</marc:subfield>
+    <marc:subfield code="2">rdamedia</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="338" ind1=" " ind2=" ">
+    <marc:subfield code="a">volume</marc:subfield>
+    <marc:subfield code="b">nc</marc:subfield>
+    <marc:subfield code="2">rdacarrier</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="515" ind1=" " ind2=" ">
+    <marc:subfield code="a">No more published?</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="650" ind1=" " ind2="2">
+    <marc:subfield code="a">Universities</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="655" ind1=" " ind2="2">
+    <marc:subfield code="a">Periodical</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="999" ind1=" " ind2=" ">
+    <marc:subfield code="a">WDN</marc:subfield>
+  </marc:datafield>
+</marc:record>
+<marc:record xmlns:marc="http://www.loc.gov/MARC21/slim">
+  <marc:leader>01421cas a2200409 a 4500</marc:leader>
+  <marc:controlfield tag="001">101581930</marc:controlfield>
+  <marc:controlfield tag="003">DNLM</marc:controlfield>
+  <marc:controlfield tag="005">20240609052941.0</marc:controlfield>
+  <marc:controlfield tag="008">060908d19011936it ar    s    0   a0ita  </marc:controlfield>
+  <marc:datafield tag="010" ind1=" " ind2=" ">
+    <marc:subfield code="a">   08004539 </marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="035" ind1=" " ind2=" ">
+    <marc:subfield code="a">(OCoLC)71278564</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="040" ind1=" " ind2=" ">
+    <marc:subfield code="a">DNLM</marc:subfield>
+    <marc:subfield code="c">DNLM</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="042" ind1=" " ind2=" ">
+    <marc:subfield code="a">pcc</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="043" ind1=" " ind2=" ">
+    <marc:subfield code="a">e-it---</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="060" ind1="0" ind2="0">
+    <marc:subfield code="a">W2 GI8</marc:subfield>
+    <marc:subfield code="b">M936</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="245" ind1="0" ind2="0">
+    <marc:subfield code="a">Movimento della popolazione secondo gli atti dello stato civile.</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="260" ind1=" " ind2=" ">
+    <marc:subfield code="a">Roma :</marc:subfield>
+    <marc:subfield code="b">Tip. ditta L. Cecchini</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="300" ind1=" " ind2=" ">
+    <marc:subfield code="a">29 v. ;</marc:subfield>
+    <marc:subfield code="c">26 cm.</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="310" ind1=" " ind2=" ">
+    <marc:subfield code="a">Annual</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="336" ind1=" " ind2=" ">
+    <marc:subfield code="a">text</marc:subfield>
+    <marc:subfield code="b">txt</marc:subfield>
+    <marc:subfield code="2">rdacontent</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="337" ind1=" " ind2=" ">
+    <marc:subfield code="a">unmediated</marc:subfield>
+    <marc:subfield code="b">n</marc:subfield>
+    <marc:subfield code="2">rdamedia</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="338" ind1=" " ind2=" ">
+    <marc:subfield code="a">volume</marc:subfield>
+    <marc:subfield code="b">nc</marc:subfield>
+    <marc:subfield code="2">rdacarrier</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="362" ind1="1" ind2=" ">
+    <marc:subfield code="a">Began with 1901; ceased with 1936.</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="550" ind1=" " ind2=" ">
+    <marc:subfield code="a">Issued by: Ufficio centrale di Statistica, -1917; by: Direzione generale della statistica, 1918-1923; by: Istituto centrale di statistica, 1924-1936.</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="588" ind1=" " ind2=" ">
+    <marc:subfield code="a">Description based on: Anno 1917; title from cover.</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="588" ind1=" " ind2=" ">
+    <marc:subfield code="a">Latest issue consulted: Anno 1936.</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="650" ind1="1" ind2="2">
+    <marc:subfield code="a">Vital Statistics</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="650" ind1="2" ind2="2">
+    <marc:subfield code="a">Demography</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="651" ind1=" " ind2="2">
+    <marc:subfield code="a">Italy</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="655" ind1=" " ind2="2">
+    <marc:subfield code="a">Statistics</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="655" ind1=" " ind2="2">
+    <marc:subfield code="a">Tables</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="710" ind1="1" ind2=" ">
+    <marc:subfield code="a">Italy.</marc:subfield>
+    <marc:subfield code="b">Ufficio centrale di statistica.</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="710" ind1="1" ind2=" ">
+    <marc:subfield code="a">Italy.</marc:subfield>
+    <marc:subfield code="b">Direzione generale della statistica.</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="710" ind1="2" ind2=" ">
+    <marc:subfield code="a">Istituto centrale di statistica (Italy)</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="780" ind1="0" ind2="0">
+    <marc:subfield code="t">Statistica della popolazione. Movimento dello stato civile</marc:subfield>
+    <marc:subfield code="w">(OCoLC)1715558</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="785" ind1="0" ind2="0">
+    <marc:subfield code="t">Movimento della popolazione</marc:subfield>
+    <marc:subfield code="w">(OCoLC)71278566</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="999" ind1=" " ind2=" ">
+    <marc:subfield code="a">AUTH</marc:subfield>
+  </marc:datafield>
+</marc:record>
+<marc:record xmlns:marc="http://www.loc.gov/MARC21/slim">
+  <marc:leader>01378pam a22003614a 4500</marc:leader>
+  <marc:controlfield tag="001">101258277</marc:controlfield>
+  <marc:controlfield tag="003">DNLM</marc:controlfield>
+  <marc:controlfield tag="005">20211203231232.0</marc:controlfield>
+  <marc:controlfield tag="008">050928s2005    inuac    b    000 0 eng  </marc:controlfield>
+  <marc:datafield tag="010" ind1=" " ind2=" ">
+    <marc:subfield code="a">  2005028374</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="020" ind1=" " ind2=" ">
+    <marc:subfield code="a">9781930538160</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="020" ind1=" " ind2=" ">
+    <marc:subfield code="a">1930538162</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="040" ind1=" " ind2=" ">
+    <marc:subfield code="a">DNLM</marc:subfield>
+    <marc:subfield code="c">DNLM</marc:subfield>
+    <marc:subfield code="d">DNLM</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="042" ind1=" " ind2=" ">
+    <marc:subfield code="a">pcc</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="044" ind1=" " ind2=" ">
+    <marc:subfield code="9">United States</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="060" ind1="0" ind2="0">
+    <marc:subfield code="a">WZ 350</marc:subfield>
+    <marc:subfield code="b">H436 2005</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="245" ind1="0" ind2="4">
+    <marc:subfield code="a">The heART of nursing :</marc:subfield>
+    <marc:subfield code="b">expressions of creative art in nursing /</marc:subfield>
+    <marc:subfield code="c">edited by M. Cecilia Wendler ; with a foreword by Jean Watson.</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="250" ind1=" " ind2=" ">
+    <marc:subfield code="a">2nd ed.</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="260" ind1=" " ind2=" ">
+    <marc:subfield code="a">Indianapolis, IN :</marc:subfield>
+    <marc:subfield code="b">Sigma Theta Tau International,</marc:subfield>
+    <marc:subfield code="c">c2005.</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="300" ind1=" " ind2=" ">
+    <marc:subfield code="a">xv, 206 p. :</marc:subfield>
+    <marc:subfield code="b">ill., ports.</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="336" ind1=" " ind2=" ">
+    <marc:subfield code="a">text</marc:subfield>
+    <marc:subfield code="b">txt</marc:subfield>
+    <marc:subfield code="2">rdacontent</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="337" ind1=" " ind2=" ">
+    <marc:subfield code="a">unmediated</marc:subfield>
+    <marc:subfield code="b">n</marc:subfield>
+    <marc:subfield code="2">rdamedia</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="338" ind1=" " ind2=" ">
+    <marc:subfield code="a">volume</marc:subfield>
+    <marc:subfield code="b">nc</marc:subfield>
+    <marc:subfield code="2">rdacarrier</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="504" ind1=" " ind2=" ">
+    <marc:subfield code="a">Includes bibliographical references.</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="505" ind1="0" ind2=" ">
+    <marc:subfield code="a">The nature of nursing -- Art in research -- Bookends: birth and death -- The extraordinary ordinary -- Delicate artistry: nursing of children -- In the process of becoming a nurse-artist -- Reflections: nurses' interiority unfolding -- The other is me -- Preparing others to nurse: teaching -- Hope: looking forward.</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="650" ind1="1" ind2="2">
+    <marc:subfield code="a">Medicine in Literature</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="650" ind1="1" ind2="2">
+    <marc:subfield code="a">Nurses</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="650" ind1="2" ind2="2">
+    <marc:subfield code="a">Art</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="650" ind1="2" ind2="2">
+    <marc:subfield code="a">Creativity</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="650" ind1="2" ind2="2">
+    <marc:subfield code="a">Nursing</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="700" ind1="1" ind2=" ">
+    <marc:subfield code="a">Wendler, M. Cecilia.</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="710" ind1="2" ind2=" ">
+    <marc:subfield code="a">Sigma Theta Tau International.</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="999" ind1=" " ind2=" ">
+    <marc:subfield code="a">AUTH</marc:subfield>
+  </marc:datafield>
+</marc:record>
+<marc:record xmlns:marc="http://www.loc.gov/MARC21/slim">
+  <marc:leader>03152nam a22003373i 4500</marc:leader>
+  <marc:controlfield tag="001">9918332783906676</marc:controlfield>
+  <marc:controlfield tag="003">DNLM</marc:controlfield>
+  <marc:controlfield tag="005">20220516150803.0</marc:controlfield>
+  <marc:controlfield tag="006">m     o  d        </marc:controlfield>
+  <marc:controlfield tag="007">cr|cn#||||||||</marc:controlfield>
+  <marc:controlfield tag="008">220111s2021    mau     ot    000 0 eng  </marc:controlfield>
+  <marc:datafield tag="040" ind1=" " ind2=" ">
+    <marc:subfield code="a">DNLM</marc:subfield>
+    <marc:subfield code="b">eng</marc:subfield>
+    <marc:subfield code="e">rda</marc:subfield>
+    <marc:subfield code="c">DNLM</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="044" ind1=" " ind2=" ">
+    <marc:subfield code="9">United States</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="245" ind1="0" ind2="4">
+    <marc:subfield code="a">The American Rescue Plan :</marc:subfield>
+    <marc:subfield code="b">a prescription for child health and stability during the COVID-19 pandemic /</marc:subfield>
+    <marc:subfield code="c">Community Catalyst.</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="264" ind1=" " ind2="1">
+    <marc:subfield code="a">[Boston, Massachusetts] :</marc:subfield>
+    <marc:subfield code="b">Community Catalyst,</marc:subfield>
+    <marc:subfield code="c">[2021].</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="300" ind1=" " ind2=" ">
+    <marc:subfield code="a">1 online resource (1 PDF file (5 pages))</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="336" ind1=" " ind2=" ">
+    <marc:subfield code="a">text</marc:subfield>
+    <marc:subfield code="b">txt</marc:subfield>
+    <marc:subfield code="2">rdacontent</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="337" ind1=" " ind2=" ">
+    <marc:subfield code="a">computer</marc:subfield>
+    <marc:subfield code="b">c</marc:subfield>
+    <marc:subfield code="2">rdamedia</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="338" ind1=" " ind2=" ">
+    <marc:subfield code="a">online resource</marc:subfield>
+    <marc:subfield code="b">cr</marc:subfield>
+    <marc:subfield code="2">rdacarrier</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="520" ind1="3" ind2=" ">
+    <marc:subfield code="a">Prior to the COVID-19 pandemic and resulting economic crisis, nearly one in six children in America lived in poverty, making them the poorest age group in the country. The rate and severity of poverty are even higher for children under six, with more than half of those experiencing poverty living in extreme poverty. Almost three-quarters of children living in poverty in America are children of color; nearly one in three Black and American Indian/Alaska Native children and nearly one in four Latinx children live in poverty, compared to one in 11 white children. Research from Children’s HealthWatch and others consistently shows that poverty has a catastrophic and lasting impact on the health and well-being of children, and its vicious cycle – often perpetuated by systemic racism – continuously deepens racial wealth and income gaps that harm our nation. But child poverty has a solution. The American Rescue Plan includes key provisions that will reduce child poverty in America and promote health across the lifespan through evidence-based solutions that respond to the current crisis and move our country forward to economic, racial, and social justice. Data show that during the pandemic, 46 percent of households experienced serious financial trouble, including running out of savings, trouble affording food, paying utility bills, and paying their rent or mortgage, and 60 percent of those who have lost income are still making less than they were before the pandemic. As communities deal with the pandemic and resulting economic turmoil, we must provide lasting financial support to families in poverty and those in the middle class pushed to the brink. The following aspects of the American Rescue Plan will respond to these realities and improve the health and well-being of children in our country.</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="588" ind1=" " ind2=" ">
+    <marc:subfield code="a">Description based on online resource; title from PDF caption (viewed January 6, 2022).</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="610" ind1="1" ind2="2">
+    <marc:subfield code="a">United States.</marc:subfield>
+    <marc:subfield code="t">American Rescue Plan Act of 2021</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="650" ind1="1" ind2="2">
+    <marc:subfield code="a">COVID-19</marc:subfield>
+    <marc:subfield code="x">economics</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="650" ind1="1" ind2="2">
+    <marc:subfield code="a">Poverty</marc:subfield>
+    <marc:subfield code="x">economics</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="650" ind1="1" ind2="2">
+    <marc:subfield code="a">Vulnerable Populations</marc:subfield>
+    <marc:subfield code="x">legislation &amp; jurisprudence</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="651" ind1=" " ind2="2">
+    <marc:subfield code="a">United States</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="655" ind1=" " ind2="2">
+    <marc:subfield code="a">Technical Report</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="710" ind1="2" ind2=" ">
+    <marc:subfield code="a">Community Catalyst (Organization),</marc:subfield>
+    <marc:subfield code="e">issuing body.</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="856" ind1="4" ind2="0">
+    <marc:subfield code="u">https://www.communitycatalyst.org/resources/2021/The-American-Rescue-Plan%5F-A-prescription-for-child-health-FACT-SHEET%5FFinal.pdf</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="998" ind1=" " ind2=" ">
+    <marc:subfield code="a">HSRREL</marc:subfield>
+    <marc:subfield code="b">20220212</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="999" ind1=" " ind2=" ">
+    <marc:subfield code="a">HSTAR</marc:subfield>
+  </marc:datafield>
+</marc:record>
+<marc:record xmlns:marc="http://www.loc.gov/MARC21/slim">
+  <marc:leader>01515nam a22003613  4500</marc:leader>
+  <marc:controlfield tag="001">101301923</marc:controlfield>
+  <marc:controlfield tag="003">DNLM</marc:controlfield>
+  <marc:controlfield tag="005">20211203235416.0</marc:controlfield>
+  <marc:controlfield tag="006">m        d f      </marc:controlfield>
+  <marc:controlfield tag="007">cr|cn ||||||||</marc:controlfield>
+  <marc:controlfield tag="008">070314s1999    dcu     sl   f000 0 eng  </marc:controlfield>
+  <marc:datafield tag="040" ind1=" " ind2=" ">
+    <marc:subfield code="a">DNLM</marc:subfield>
+    <marc:subfield code="c">DNLM</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="044" ind1=" " ind2=" ">
+    <marc:subfield code="9">United States</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="245" ind1="0" ind2="2">
+    <marc:subfield code="a">A bill to prohibit discrimination on the basis of genetic information with respect to health insurance.</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="246" ind1="1" ind2=" ">
+    <marc:subfield code="i">Act citation title:</marc:subfield>
+    <marc:subfield code="a">Genetic Nondiscrimination in Health Insurance Act of 1999.</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="260" ind1=" " ind2=" ">
+    <marc:subfield code="a">Washington, DC :</marc:subfield>
+    <marc:subfield code="b">U.S. G.P.O.,</marc:subfield>
+    <marc:subfield code="c">1999.</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="336" ind1=" " ind2=" ">
+    <marc:subfield code="a">text</marc:subfield>
+    <marc:subfield code="b">txt</marc:subfield>
+    <marc:subfield code="2">rdacontent</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="337" ind1=" " ind2=" ">
+    <marc:subfield code="a">computer</marc:subfield>
+    <marc:subfield code="b">c</marc:subfield>
+    <marc:subfield code="2">rdamedia</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="338" ind1=" " ind2=" ">
+    <marc:subfield code="a">online resource</marc:subfield>
+    <marc:subfield code="b">cr</marc:subfield>
+    <marc:subfield code="2">rdacarrier</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="500" ind1=" " ind2=" ">
+    <marc:subfield code="a">Title from caption of PDF document (viewed March 13, 2007).</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="500" ind1=" " ind2=" ">
+    <marc:subfield code="a">"106th Congress, 1st session, S. 543."</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="500" ind1=" " ind2=" ">
+    <marc:subfield code="a">Introduced by Ms. Snowe in the House of Representatives, July 1, 1999. Referred to the Committee on Health Education, Labor, and Pensions.</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="538" ind1=" " ind2=" ">
+    <marc:subfield code="a">Mode of access: Internet.</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="650" ind1="1" ind2="2">
+    <marc:subfield code="a">Genetic Privacy</marc:subfield>
+    <marc:subfield code="x">legislation &amp; jurisprudence</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="650" ind1="1" ind2="2">
+    <marc:subfield code="a">Genetic Testing</marc:subfield>
+    <marc:subfield code="x">legislation &amp; jurisprudence.</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="650" ind1="1" ind2="2">
+    <marc:subfield code="a">Insurance, Health</marc:subfield>
+    <marc:subfield code="x">legislation &amp; jurisprudence</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="650" ind1="1" ind2="2">
+    <marc:subfield code="a">Prejudice</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="651" ind1=" " ind2="2">
+    <marc:subfield code="a">United States</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="655" ind1=" " ind2="2">
+    <marc:subfield code="a">Legislation</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="710" ind1="1" ind2=" ">
+    <marc:subfield code="a">United States.</marc:subfield>
+    <marc:subfield code="b">Congress.</marc:subfield>
+    <marc:subfield code="b">Senate.</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="856" ind1="4" ind2="0">
+    <marc:subfield code="u">http://frwebgate.access.gpo.gov/cgi-bin/useftp.cgi?IPaddress=162.140.64.21&amp;filename=s543is.pdf&amp;directory=/disk3/wais/data/106%5Fcong%5Fbills</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="998" ind1=" " ind2=" ">
+    <marc:subfield code="a">KIEREL</marc:subfield>
+    <marc:subfield code="b">20070314</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="999" ind1=" " ind2=" ">
+    <marc:subfield code="a">KIE</marc:subfield>
+  </marc:datafield>
+</marc:record>
+<marc:record xmlns:marc="http://www.loc.gov/MARC21/slim">
+  <marc:leader>00763cas a2200289   4500</marc:leader>
+  <marc:controlfield tag="001">0402304</marc:controlfield>
+  <marc:controlfield tag="003">DNLM</marc:controlfield>
+  <marc:controlfield tag="005">20240610084032.0</marc:controlfield>
+  <marc:controlfield tag="008">740121d19521960it uu         0||| 0ita  </marc:controlfield>
+  <marc:datafield tag="022" ind1=" " ind2=" ">
+    <marc:subfield code="a">0413-3951</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="035" ind1=" " ind2=" ">
+    <marc:subfield code="a">(DNLM)C29360000(s)</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="035" ind1=" " ind2=" ">
+    <marc:subfield code="a">(OCoLC)10225703</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="040" ind1=" " ind2=" ">
+    <marc:subfield code="a">DNLM</marc:subfield>
+    <marc:subfield code="c">DNLM</marc:subfield>
+    <marc:subfield code="d">DNLM</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="044" ind1=" " ind2=" ">
+    <marc:subfield code="9">Italy</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="060" ind1="0" ind2="0">
+    <marc:subfield code="a">W1</marc:subfield>
+    <marc:subfield code="b">CO168F</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="222" ind1=" " ind2="0">
+    <marc:subfield code="a">Collana di studi pediatrici</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="245" ind1="0" ind2="0">
+    <marc:subfield code="a">Collana di studi pediatrici.</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="260" ind1=" " ind2=" ">
+    <marc:subfield code="a">Napoli,</marc:subfield>
+    <marc:subfield code="b">Edizioni scientifiche italiane.</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="300" ind1=" " ind2=" ">
+    <marc:subfield code="a">v.</marc:subfield>
+    <marc:subfield code="b">illus.</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="336" ind1=" " ind2=" ">
+    <marc:subfield code="a">text</marc:subfield>
+    <marc:subfield code="b">txt</marc:subfield>
+    <marc:subfield code="2">rdacontent</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="337" ind1=" " ind2=" ">
+    <marc:subfield code="a">unmediated</marc:subfield>
+    <marc:subfield code="b">n</marc:subfield>
+    <marc:subfield code="2">rdamedia</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="338" ind1=" " ind2=" ">
+    <marc:subfield code="a">volume</marc:subfield>
+    <marc:subfield code="b">nc</marc:subfield>
+    <marc:subfield code="2">rdacarrier</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="362" ind1="0" ind2=" ">
+    <marc:subfield code="a">n. [1]-        1952-</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="362" ind1="1" ind2=" ">
+    <marc:subfield code="a">Ceased with: N. 7, 1960.</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="650" ind1=" " ind2="2">
+    <marc:subfield code="a">Pediatrics</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="655" ind1=" " ind2="2">
+    <marc:subfield code="a">Periodical</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="999" ind1=" " ind2=" ">
+    <marc:subfield code="a">AUTH</marc:subfield>
+  </marc:datafield>
+</marc:record>
+<marc:record xmlns:marc="http://www.loc.gov/MARC21/slim">
+  <marc:leader>01072dam a22003373i 4500</marc:leader>
+  <marc:controlfield tag="001">9919083871106676</marc:controlfield>
+  <marc:controlfield tag="005">20261005152547.0</marc:controlfield>
+  <marc:controlfield tag="008">250818s1889    fr       m    000 0 fre  </marc:controlfield>
+  <marc:datafield tag="035" ind1=" " ind2=" ">
+    <marc:subfield code="a">(DNLM)IDX:11406941460</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="040" ind1=" " ind2=" ">
+    <marc:subfield code="a">DNLM</marc:subfield>
+    <marc:subfield code="b">eng</marc:subfield>
+    <marc:subfield code="c">DNLM</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="041" ind1="0" ind2=" ">
+    <marc:subfield code="a">fre</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="044" ind1=" " ind2=" ">
+    <marc:subfield code="9">France</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="060" ind1="0" ind2="0">
+    <marc:subfield code="a">W4</marc:subfield>
+    <marc:subfield code="b">B72</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="100" ind1="1" ind2=" ">
+    <marc:subfield code="a">Bayssellance, J.-É.-O.</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="245" ind1="1" ind2="0">
+    <marc:subfield code="a">Contributions à l'étude de la trachéotomie chez l'enfant.</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="264" ind1=" " ind2="1">
+    <marc:subfield code="a">Bordeaux :</marc:subfield>
+    <marc:subfield code="b">[publisher not identified],</marc:subfield>
+    <marc:subfield code="c">1889.</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="300" ind1=" " ind2=" ">
+    <marc:subfield code="a">1 volume ;</marc:subfield>
+    <marc:subfield code="c">4to</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="336" ind1=" " ind2=" ">
+    <marc:subfield code="a">text</marc:subfield>
+    <marc:subfield code="b">txt</marc:subfield>
+    <marc:subfield code="2">rdacontent</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="337" ind1=" " ind2=" ">
+    <marc:subfield code="a">unmediated</marc:subfield>
+    <marc:subfield code="b">n</marc:subfield>
+    <marc:subfield code="2">rdamedia</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="338" ind1=" " ind2=" ">
+    <marc:subfield code="a">volume</marc:subfield>
+    <marc:subfield code="b">nc</marc:subfield>
+    <marc:subfield code="2">rdacarrier</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="502" ind1=" " ind2=" ">
+    <marc:subfield code="a">Thesis (M.D.) -- Faculté de médecine et de pharmacie de Bordeaux</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="655" ind1=" " ind2="2">
+    <marc:subfield code="a">Academic Dissertation</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="690" ind1=" " ind2=" ">
+    <marc:subfield code="a">Tracheotomy</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="710" ind1="2" ind2=" ">
+    <marc:subfield code="a">Faculté de médecine et de pharmacie de Bordeaux,</marc:subfield>
+    <marc:subfield code="e">degree granting institution.</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="947" ind1=" " ind2=" ">
+    <marc:subfield code="a">DISCPROJDISS</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="947" ind1=" " ind2=" ">
+    <marc:subfield code="a">ICFSNG</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="992" ind1=" " ind2=" ">
+    <marc:subfield code="p">P3</marc:subfield>
+    <marc:subfield code="e">EF</marc:subfield>
+    <marc:subfield code="a">20261005</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="993" ind1=" " ind2=" ">
+    <marc:subfield code="a">[CAT ONLY]</marc:subfield>
+    <marc:subfield code="b">YYYYMMDD</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="994" ind1=" " ind2=" ">
+    <marc:subfield code="a">[CAT ONLY]</marc:subfield>
+    <marc:subfield code="b">YYYYMMDD</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="995" ind1=" " ind2=" ">
+    <marc:subfield code="a">[CAT ONLY]</marc:subfield>
+    <marc:subfield code="b">YYYYMMDD</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="999" ind1=" " ind2=" ">
+    <marc:subfield code="a">IDXDEL</marc:subfield>
+  </marc:datafield>
+</marc:record>
+<marc:record xmlns:marc="http://www.loc.gov/MARC21/slim">
+  <marc:leader>00633dam a2200241   4500</marc:leader>
+  <marc:controlfield tag="001">0060754</marc:controlfield>
+  <marc:controlfield tag="005">20261029143617.0</marc:controlfield>
+  <marc:controlfield tag="008">661021s1960    gr ||||  d||| 00| 0|gre  </marc:controlfield>
+  <marc:datafield tag="040" ind1=" " ind2=" ">
+    <marc:subfield code="a">DNLM</marc:subfield>
+    <marc:subfield code="c">DNLM</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="041" ind1="0" ind2=" ">
+    <marc:subfield code="a">gre</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="044" ind1=" " ind2=" ">
+    <marc:subfield code="9">Greece</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="060" ind1="1" ind2="0">
+    <marc:subfield code="a">PA 1139</marc:subfield>
+    <marc:subfield code="b">C928m 1960</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="100" ind1="1" ind2=" ">
+    <marc:subfield code="a">Crighton, William.</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="245" ind1="1" ind2="0">
+    <marc:subfield code="a">Mega Helleno-Anglikon lexikon.</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="260" ind1=" " ind2=" ">
+    <marc:subfield code="a">Athenai,</marc:subfield>
+    <marc:subfield code="b">Philopoulos [etc.</marc:subfield>
+    <marc:subfield code="c">1960?]</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="300" ind1=" " ind2=" ">
+    <marc:subfield code="a">2 v.</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="336" ind1=" " ind2=" ">
+    <marc:subfield code="a">text</marc:subfield>
+    <marc:subfield code="b">txt</marc:subfield>
+    <marc:subfield code="2">rdacontent</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="337" ind1=" " ind2=" ">
+    <marc:subfield code="a">unmediated</marc:subfield>
+    <marc:subfield code="b">n</marc:subfield>
+    <marc:subfield code="2">rdamedia</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="338" ind1=" " ind2=" ">
+    <marc:subfield code="a">volume</marc:subfield>
+    <marc:subfield code="b">nc</marc:subfield>
+    <marc:subfield code="2">rdacarrier</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="655" ind1=" " ind2="2">
+    <marc:subfield code="a">Dictionary</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="935" ind1=" " ind2=" ">
+    <marc:subfield code="a">(DNLM)26415-nlmdb</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="995" ind1=" " ind2=" ">
+    <marc:subfield code="a">AUTH</marc:subfield>
+    <marc:subfield code="b">19661021</marc:subfield>
+    <marc:subfield code="c">REV</marc:subfield>
+    <marc:subfield code="d">20261029</marc:subfield>
+  </marc:datafield>
+  <marc:datafield tag="999" ind1=" " ind2=" ">
+    <marc:subfield code="a">WDN</marc:subfield>
+  </marc:datafield>
+</marc:record>
+</marc:collection>
