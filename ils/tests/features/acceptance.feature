@@ -24,3 +24,36 @@ Feature: Phase 2 acceptance criteria
     Given indexed and never-indexed citations both match a facet
     When the facet is queried without an explicit status flag
     Then only the medline_indexed population is returned
+
+  Engine layer (Gherkin promotion, Dec 1 2026): the same properties
+  verified directly against the live globals through the conftest
+  engine fixtures (ydb/tnt/mumps). These go green as their slices land
+  (rebuild identity, serial succession + citation join, version-stamped
+  mesh edges, and the indexing-status partition are all live after the
+  MARC loader slice); the scenarios above stay patron-route-bound and
+  go green at the serving slice.
+
+  Scenario: Engine: rebuild reproduces projections bit-for-bit
+    Given the mesh projection space is populated and matches the globals
+    When the rebuild pass runs again over the live globals
+    Then the projection space is unchanged by the second rebuild
+
+  Scenario: Engine: ISSN-L join never splits a serial across title changes
+    Given a loaded serial has a resolved succession edge to a successor
+    And the serial's raw ISSN variants redirect to its own key
+    When a joined PubMed citation is resolved through the redirect map
+    Then every ISSN evidence form of the citation resolves to the one serial key
+    And no redirect source is itself a serial key
+    And the successor title is loaded in succession order
+
+  Scenario: Engine: as-of MeSH version query is historically correct
+    Given a citation was indexed under the release in force
+    When its mesh edge is read as-of that release
+    Then the edge is returned with the indexing status it was written with
+    And edges from every indexing source coexist under the same version
+
+  Scenario: Engine: indexing populations never silently mix
+    Given indexed and never-indexed citation populations both exist in the corpus
+    When works are partitioned by mesh-edge presence and indexing status
+    Then every edge-bearing citation's status value rides its edges
+    And never-indexed citations carry no mesh edges
