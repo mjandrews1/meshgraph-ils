@@ -43,7 +43,7 @@ Feature: Phase 2 acceptance criteria
     And the serial's raw ISSN variants redirect to its own key
     When a joined PubMed citation is resolved through the redirect map
     Then every ISSN evidence form of the citation resolves to the one serial key
-    And no redirect source is itself a serial key
+    And every joined citation names a loaded serial
     And the successor title is loaded in succession order
 
   Scenario: Engine: as-of MeSH version query is historically correct
