@@ -299,6 +299,69 @@ def test_churn_gate():
     assert mod._needs_write(b"y", "x") is True
 
 
+def test_walk_level_real_binding_node_end():
+    mod = _loader()
+    # LIVE GUEST FACT (Dec 1 2026 smoke, YottaDB r204 python wrapper
+    # 2.0.1): subscript_next raises the wrapper's DEDICATED YDBNodeEnd
+    # at end-of-level, which is NOT a YDBError subclass — the original
+    # `except yottadb.YDBError` never fired and the reverse-map walk
+    # crashed on the very first guest smoke. The fake reproduces the
+    # real semantics exactly (bytes keys, dedicated standalone class).
+    class RealLikeYDB:
+        class YDBNodeEnd(Exception):
+            pass
+
+        def __init__(self, keys):
+            self.keys = sorted(keys)
+
+        def subscript_next(self, name, subs):
+            cur = subs[-1]
+            cur = cur.decode("utf-8") if isinstance(cur, bytes) else str(cur)
+            for k in self.keys:
+                if k > cur:
+                    return k.encode("utf-8")
+            raise self.YDBNodeEnd()
+
+        def get(self, name, subs):
+            return {"D012984": "Software", "D003733": "Demography"}[subs[1]].encode("utf-8")
+
+    ydb = RealLikeYDB(["D012984", "D003733"])
+    assert list(mod._walk_level(ydb, "^entity", ("mesh",))) == ["D003733", "D012984"]
+    rev, collisions = mod.build_mesh_reverse_map(ydb)
+    assert rev == {"Software": "D012984", "Demography": "D003733"}
+    assert collisions == []
+
+    # fake/older bindings signal via YDBError with code, no dedicated class
+    class CodeSignalYDB:
+        class YDBError(Exception):
+            def __init__(self, code):
+                self.code = code
+
+        def __init__(self, keys):
+            self.keys = sorted(keys)
+
+        def subscript_next(self, name, subs):
+            cur = subs[-1]
+            cur = cur.decode("utf-8") if isinstance(cur, bytes) else str(cur)
+            for k in self.keys:
+                if k > cur:
+                    return k.encode("utf-8")
+            raise self.YDBError(150156048)
+
+    assert list(mod._walk_level(CodeSignalYDB(["a", "b"]), "^entity", ("mesh",))) == ["a", "b"]
+
+    # foreign failures still propagate, never swallowed
+    class BoomYDB:
+        def subscript_next(self, name, subs):
+            raise RuntimeError("engine exploded")
+
+    try:
+        list(mod._walk_level(BoomYDB(), "^entity", ("mesh",)))
+        raise AssertionError("foreign engine error must propagate")
+    except RuntimeError:
+        pass
+
+
 # ------------------------------------------------------- abort + skip contract
 
 def test_malformed_leader_aborts():

@@ -121,6 +121,7 @@ ISSN_RE = re.compile(r"^\d{4}-?\d{3}[\dX]$")
 LCCN_WS_RE = re.compile(r"\s+")
 DLC_PREFIX_RE = re.compile(r"^\(DLC\)\s*")
 NODEEND = 150156048  # YDB_ERR_NODEEND; subscript_next signals end-of-level
+NODEEND_TEXT = "NODEEND"  # %YDB-E-NODEEND token in wrapper error messages
 HEADING_TAGS = ("650", "651", "655")
 PERSON_TAGS = {"100": "main", "700": "added"}
 CORPORATE_TAGS = {"110": "main", "710": "added"}
@@ -217,13 +218,22 @@ def _needs_write(cur, value):
 def _walk_level(yottadb, name, subs):
     """Iterate subscripts of name at the level AFTER subs (YDBTP protocol:
     subscript_next(name, subs + (cur,)) = $ORDER-style next; "" is the
-    start; NODEEND signals end-of-level)."""
+    start; NODEEND signals end-of-level). LIVE BINDING FACT (guest smoke
+    Dec 1 2026, YottaDB r204 python wrapper 2.0.1): node-end raises the
+    dedicated exported yottadb.YDBNodeEnd, which is NOT a YDBError
+    subclass, so an `except yottadb.YDBError` never fires (the canonical
+    catch is the one in ils/sync/rebuild.py). Bindings without the
+    dedicated class signal via YDBError with code=YDB_ERR_NODEEND or the
+    %YDB-E-NODEEND token in the message; anything else re-raises."""
     cur = ""
+    node_end = getattr(yottadb, "YDBNodeEnd", None)
     while True:
         try:
             nxt = yottadb.subscript_next(name, subs + (cur,))
-        except yottadb.YDBError as exc:
-            if getattr(exc, "code", None) == NODEEND or NODEEND in repr(exc):
+        except Exception as exc:
+            if node_end is not None and isinstance(exc, node_end):
+                return
+            if getattr(exc, "code", None) == NODEEND or NODEEND_TEXT in str(exc):
                 return
             raise
         if nxt is None:
