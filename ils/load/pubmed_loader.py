@@ -12,8 +12,8 @@ Design contracts honored (recorded decisions, not re-derived here):
       ^entity("work", "PMID_<pmid>", "indexing_status") = medline_indexed
                                                        | in_process
                                                        | never_indexed
-      ^entity("work", "PMID_<pmid>", "doi"|"pmcid"|"raw_issn"|"year"
-              |"availability")                      = attribute
+      ^entity("work", "PMID_<pmid>", "doi"|"pmcid"|"raw_issn"|"issn_linking"
+              |"year"|"availability")               = attribute
       ^entity("work", "PMID_<pmid>", "author", "<n>") = name~kind[~init_only]
       ^meshEdge("PMID_<pmid>", <dui>, <ver>)         = indexing_status
       ^record("pubmed", "PMID_<pmid>") = format~source~date~parentId
@@ -32,7 +32,13 @@ Design contracts honored (recorded decisions, not re-derived here):
   * Serial identity: raw ISSN is stored as an ATTRIBUTE ONLY (binding
     rule 3). This loader NEVER keys a serial on a raw ISSN and writes
     no serial entities or joins - the ISSN-L join belongs to the
-    CatLine/SerLine slice that owns the serial authority.
+    CatLine/SerLine slice that owns the serial authority. The linking
+    ISSN itself is stored as its own attribute "issn_linking" (decision
+    Dec 1 2026): MedlineJournalInfo/ISSNLinking - live-grounded, it
+    lives under MedlineJournalInfo, NOT under Journal - carries the
+    ISSN-L directly (live: 1526-632X tagged electronic vs 0028-3878
+    linking in one fixture record), is join evidence for the serial
+    slice, and is NEVER a serial key; raw_issn stays the tagged variant.
   * Authors are typed, citation-scoped evidence, NOT identities: no
     agent entities, no ^link rows, no matching (binding rule: only the
     offline linking job writes weighted linking records). "init_only"
@@ -353,6 +359,7 @@ def _parse_article(elem):
         "doi": doi,
         "pmcid": pmcid,
         "issn": mc.findtext("Article/Journal/ISSN") or "",
+        "issn_linking": mc.findtext("MedlineJournalInfo/ISSNLinking") or "",
         "year": mc.findtext("Article/Journal/JournalIssue/PubDate/Year") or "",
         "authors": authors,
         "mesh": mesh,
@@ -424,6 +431,8 @@ def apply_record(rec, yottadb, version, asof, dangling_probe=True):
         gated_set(ENTITY_GLOBAL, (WORK_FAMILY, wid, "pmcid"), rec["pmcid"])
     if rec["issn"]:
         gated_set(ENTITY_GLOBAL, (WORK_FAMILY, wid, "raw_issn"), rec["issn"])
+    if rec["issn_linking"]:
+        gated_set(ENTITY_GLOBAL, (WORK_FAMILY, wid, "issn_linking"), rec["issn_linking"])
     if rec["year"]:
         gated_set(ENTITY_GLOBAL, (WORK_FAMILY, wid, "year"), rec["year"])
     for n, name, kind, flag in rec["authors"]:

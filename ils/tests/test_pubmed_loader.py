@@ -29,14 +29,21 @@ LOADER_PATH = os.path.join(ILS_DIR, "load", "pubmed_loader.py")
 FIXTURE = os.path.join(TESTS_DIR, "fixtures", "pubmed_sample.xml")
 
 # Fixture expectations, pinned against the real records (see the fixture
-# header for provenance): PMID, status, authors, mesh headings, doi, pmcid.
+# header for provenance): PMID, status, authors, mesh headings, doi, pmcid,
+# tagged ISSN, linking ISSN.
 EXPECTED = [
-    ("43108838", "medline_indexed", 2, 13, "10.1155/jimr/9171646", None),
-    ("2632002", "medline_indexed", 4, 5, None, None),
-    ("2619872", "medline_indexed", 0, 3, None, None),
-    ("31801833", "medline_indexed", 24, 11, "10.1212/WNL.0000000000008688", None),
-    ("43094283", "in_process", 7, 0, "10.1111/ped.70606", None),
-    ("43109072", "never_indexed", 4, 0, "10.7759/cureus.118853", "PMC13816556"),
+    ("43108838", "medline_indexed", 2, 13, "10.1155/jimr/9171646", None,
+     "2314-7156", "2314-7156"),
+    ("2632002", "medline_indexed", 4, 5, None, None,
+     "0008-7335", "0008-7335"),
+    ("2619872", "medline_indexed", 0, 3, None, None,
+     "0896-8411", "0896-8411"),
+    ("31801833", "medline_indexed", 24, 11, "10.1212/WNL.0000000000008688", None,
+     "1526-632X", "0028-3878"),
+    ("43094283", "in_process", 7, 0, "10.1111/ped.70606", None,
+     "1442-200X", "1328-8067"),
+    ("43109072", "never_indexed", 4, 0, "10.7759/cureus.118853", "PMC13816556",
+     "2168-8184", "2168-8184"),
 ]
 
 
@@ -66,13 +73,37 @@ def test_fixture_parses_exact():
     mod = _loader()
     got = _fixture_records(mod)
     assert len(got) == len(EXPECTED)
-    for rec, (pmid, status, n_auth, n_mesh, doi, pmcid) in zip(got, EXPECTED):
+    for rec, (pmid, status, n_auth, n_mesh, doi, pmcid, issn, issn_l) in zip(got, EXPECTED):
         assert rec["pmid"] == pmid, rec
         assert rec["status"] == status, rec
         assert len(rec["authors"]) == n_auth, rec["pmid"]
         assert len(rec["mesh"]) == n_mesh, rec["pmid"]
         assert rec["doi"] == doi, rec["pmid"]
         assert rec["pmcid"] == pmcid, rec["pmid"]
+        assert rec["issn"] == issn, rec["pmid"]
+        assert rec["issn_linking"] == issn_l, rec["pmid"]
+
+
+def test_issn_linking_is_attribute_evidence_not_a_key():
+    # The join-evidence contract (decision Dec 1 2026): ISSNLinking is
+    # the ISSN-L directly, extracted from MedlineJournalInfo (NOT from
+    # under Journal - live-grounded against the real bytes) and stored
+    # as an ATTRIBUTE alongside the tagged raw_issn, never a serial
+    # key. Two fixture records carry the divergent shape that makes it
+    # worth storing: the tagged variant is the electronic ISSN while
+    # the linking ISSN is the print ISSN-L.
+    mod = _loader()
+    got = _fixture_records(mod)
+    by_pmid = {r["pmid"]: r for r in got}
+    assert by_pmid["31801833"]["issn"] == "1526-632X"
+    assert by_pmid["31801833"]["issn_linking"] == "0028-3878"
+    assert by_pmid["43094283"]["issn"] == "1442-200X"
+    assert by_pmid["43094283"]["issn_linking"] == "1328-8067"
+    # shape contract: the key exists on every parsed record (empty
+    # string when the source carries no linking ISSN - never None,
+    # never absent)
+    for r in got:
+        assert isinstance(r["issn_linking"], str)
 
 
 def test_status_mapping_real_bytes():
