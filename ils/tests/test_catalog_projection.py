@@ -90,7 +90,7 @@ def _prefix(tnt, space, node, key_len=5):
             if t[0] != node:
                 stop = True
                 break
-            out.append(t)
+            out.append(tuple(t))  # rows arrive as lists on the real client
         if stop or len(rows) < 1000:
             break
         key = tuple(rows[-1][:key_len])
