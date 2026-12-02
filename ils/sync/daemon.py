@@ -38,11 +38,19 @@ rebuild.py): family "work" records project the citation space
 (work_id, title, year, indexing_status, abs_ptr) - title from
 ^entity("work", id) ("" for valueless nodes), year/indexing_status from
 attributes, abs_ptr "" until the abstracts slice - and family "meshEdge"
-records (written by the ilszme1-3 trigger defs on ^meshEdge) reconcile
-the mesh_edge space (work_id, dui, version, status, link_id) per node:
-truth is ^meshEdge(node, dui, ver) re-read in full, tuples not in truth
-(or carrying a non-empty link_id before the linking slice) are deleted,
-the rest replaced - link_id stays "" until the linking-records slice.
+records (written by the ilszme1-4 trigger defs on ^meshEdge) reconcile
+the mesh_edge space (work_id, dui, version, qual, status, verdict,
+link_id) per node: truth is ^meshEdge(node, dui, ver) plus the depth-4
+qualifier leaves ^meshEdge(node, dui, ver, qui) re-read in full -
+descriptor rows (qual "") carry the bare edge's status, qualifier rows
+carry the leaf value as their verdict and an ECHO of the parent bare
+edge's status (node-invariant; item-13 contract); tuples not in truth
+(or carrying a non-empty link_id before the linking slice) are
+deleted, the rest replaced - link_id stays "" until the
+linking-records slice. An orphan qualifier leaf (parent bare edge
+without a value - impossible by loader construction) is skipped +
+logged, never invented a status for: fail-closed, same doctrine as
+the version gate.
 The node id may be a work id OR a serial key (serials carry catalog
 headings); both are comma-free by construction, so the change-record
 contract (family and node-id must not contain commas) holds. Kill paths:
@@ -216,7 +224,11 @@ def _work_attr(work_id, name):
 
 
 def _mesh_edge_truth(node_id):
-    """{(dui, ver): status} - full ^meshEdge(node_id, ...) truth."""
+    """{(dui, ver): status} + {(dui, ver, qui): verdict} - the full
+    ^meshEdge(node_id, ...) truth at both leaf depths (item 13: the
+    depth-4 qualifier leaf carries the VERDICT in its value, never a
+    status; the status echo for a qualifier tuple comes from the parent
+    bare edge)."""
     truth = {}
     dui = ""
     while True:
@@ -234,6 +246,17 @@ def _mesh_edge_truth(node_id):
             v = yottadb.get(MESHEDGE_GLOBAL, (node_id, dui, ver))
             truth[(dui.decode("utf-8"), ver.decode("utf-8"))] = (
                 v.decode("utf-8") if v is not None else "")
+            qui = ""
+            while True:
+                try:
+                    qui = yottadb.subscript_next(
+                        MESHEDGE_GLOBAL, (node_id, dui, ver, qui))
+                except yottadb.YDBNodeEnd:
+                    break
+                qv = yottadb.get(MESHEDGE_GLOBAL, (node_id, dui, ver, qui))
+                truth[(dui.decode("utf-8"), ver.decode("utf-8"),
+                       qui.decode("utf-8"))] = (
+                    qv.decode("utf-8") if qv is not None else "")
     return truth
 
 
@@ -243,18 +266,56 @@ def _project_mesh_edge(node_id):
     The node id may be a work id or a serial key (serials carry catalog
     headings too). Tuples absent from truth, or carrying a non-empty
     link_id (no producer exists until the linking-records slice), are
-    deleted; truth tuples are replaced with link_id "".
+    deleted; truth tuples are replaced with link_id "". Item-13 shape:
+    mesh_edge rows are 7-field (work_id, dui, version, qual, status,
+    verdict, link_id); a descriptor row carries qual="" + the bare
+    edge's status; a qualifier row carries the QUI, the verdict (leaf
+    value) and a STATUS ECHO of the parent bare edge (node-invariant by
+    construction). An orphan qualifier leaf (parent bare edge absent -
+    impossible by loader construction) is skipped + logged, never
+    invented a status for: fail-closed, same doctrine as the version
+    gate.
     """
     if yottadb.data(MESHEDGE_GLOBAL, (node_id,)) == 0:
-        for t in _select_prefix(MESHEDGE_SPACE, node_id, 5):
-            tnt.delete(MESHEDGE_SPACE, tuple(t[:5]))
+        for t in _select_prefix(MESHEDGE_SPACE, node_id, 7):
+            tnt.delete(MESHEDGE_SPACE, tuple(t[:7]))
         return
     truth = _mesh_edge_truth(node_id)
-    for t in _select_prefix(MESHEDGE_SPACE, node_id, 5):
-        if truth.get((t[1], t[2])) != t[3] or t[4] != "":
-            tnt.delete(MESHEDGE_SPACE, tuple(t[:5]))
-    for (dui, ver), status in truth.items():
-        tnt.replace(MESHEDGE_SPACE, (node_id, dui, ver, status, ""))
+    for t in _select_prefix(MESHEDGE_SPACE, node_id, 7):
+        if len(t) != 7:
+            # foreign-format row (pre-item-13 5-field shape; the
+            # schema.lua format guard drops the whole space first,
+            # but the daemon deletes any straggler rather than crash)
+            tnt.delete(MESHEDGE_SPACE, tuple(t))
+            continue
+        if t[3] == "":
+            # descriptor row: truth key is (dui, ver); verdict must be ""
+            if truth.get((t[1], t[2])) != t[4] or t[5] != "" or t[6] != "":
+                tnt.delete(MESHEDGE_SPACE, tuple(t[:7]))
+        else:
+            # qualifier row: truth key is (dui, ver, qual); status must
+            # echo the parent bare edge; verdict is the leaf value
+            if (truth.get((t[1], t[2], t[3])) != t[5]
+                    or truth.get((t[1], t[2])) != t[4] or t[6] != ""):
+                tnt.delete(MESHEDGE_SPACE, tuple(t[:7]))
+    for key, value in truth.items():
+        if len(key) == 2:
+            dui, ver = key
+            tnt.replace(MESHEDGE_SPACE, (node_id, dui, ver, "", value, "", ""))
+        else:
+            dui, ver, qui = key
+            status = truth.get((dui, ver))
+            if not status:
+                # orphan leaf: the parent bare edge carries no value
+                # (impossible by loader construction) - skip + log,
+                # never invent a status; the rebuild walk does the
+                # same (cross-layer identity, item 13)
+                log.warning("orphan qualifier leaf %s/%s/%s/%s: no parent "
+                            "bare edge, skipped (fail-closed)",
+                            node_id, dui, ver, qui)
+                continue
+            tnt.replace(MESHEDGE_SPACE,
+                        (node_id, dui, ver, qui, status, value, ""))
 
 
 def _project_serial(key):

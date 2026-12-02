@@ -89,16 +89,24 @@ def _stub_data():
         "mesh_edge": [
             # D000001: medline + catalog (the live mixing risk) and a
             # synthetic never_indexed row for the fail-closed gate.
-            ("w1", "D000001", "2026", "medline_indexed", ""),
-            ("w2", "D000001", "2026", "catalog_indexed", ""),
-            ("w3", "D000001", "2026", "never_indexed", ""),
+            # Item-13 7-field shape: qual "" is a descriptor row; the
+            # Q000000981 rows are qualifier refinements that must NEVER
+            # surface as facet results (one row per work per dui).
+            ("w1", "D000001", "2026", "", "medline_indexed", "", ""),
+            ("w1", "D000001", "2026", "Q000000981",
+             "medline_indexed", "major", ""),
+            ("w2", "D000001", "2026", "", "catalog_indexed", "", ""),
+            ("w3", "D000001", "2026", "", "never_indexed", "", ""),
             # D000001 in an older version: default must pick 2026.
-            ("w1", "D000001", "2025", "medline_indexed", ""),
-            # Cap: 1001 rows on DCAP (row 1001 must never surface).
-            ("D000002", "2026", "medline_indexed", ""),
+            ("w1", "D000001", "2025", "", "medline_indexed", "", ""),
+            # Cap: 1001 descriptor rows on DCAP (row 1001 must never
+            # surface), plus a qualifier row that must not consume the
+            # cap either (the facet filters qual != "" first).
+            ("w4", "D000002", "2026", "", "medline_indexed", "", ""),
         ]
-        + [("w%04d" % i, "DCAP", "2026", "medline_indexed", "")
-           for i in range(1001)],
+        + [("w%04d" % i, "DCAP", "2026", "", "medline_indexed", "", "")
+           for i in range(1001)]
+        + [("w0001", "DCAP", "2026", "Q000379", "medline_indexed", "minor", "")],
         "citation": [
             ("w1", "Title One", "2026", "medline_indexed", ""),
             ("w2", "Title Two", "", "catalog_indexed", ""),
@@ -210,6 +218,8 @@ def test_facet_default_population_is_indexed_fail_closed(base_url):
     assert {r["status"] for r in obj["results"]} == {"medline_indexed"}
     assert obj["status_filter"] == "medline_indexed"
     _, obj, _ = _jget(base_url, "/opac/facet/D000001?status=all")
+    # Still 3: the w1 Q000000981 qualifier row must never surface as a
+    # facet result (one row per work per dui, descriptor rows only).
     assert len(obj["results"]) == 3
     # Unknown status fails closed (empty, never a silent widen).
     _, obj, _ = _jget(base_url, "/opac/facet/D000001?status=bogus")

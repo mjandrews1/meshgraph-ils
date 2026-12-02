@@ -216,16 +216,53 @@ def test_headings_ind2_gate_and_resolution():
     mod = _loader()
     ser = {p["cid"]: p for s, k, p in _run(mod, "serline") if s == "ok"}
     # ind2=2 only; the 650[12] 'Vital Statistics' of 101581930 counts,
-    # ind1 is irrelevant
+    # ind1 is irrelevant. Item-13 shape: per-field ($a, ($x, ...)) pairs;
+    # these fixture fields carry no $x, so the tuple is empty.
     assert ser["101581930"]["headings"] == [
-        "Vital Statistics", "Demography", "Italy", "Statistics", "Tables"]
-    assert ser["0402304"]["headings"] == ["Pediatrics", "Periodical"]
+        ("Vital Statistics", ()), ("Demography", ()), ("Italy", ()),
+        ("Statistics", ()), ("Tables", ())]
+    assert ser["0402304"]["headings"] == [("Pediatrics", ()), ("Periodical", ())]
     # resolution is exact-match on the trimmed term, never a guess
     rev = {"Software": "D012984", "Demography": "D003733"}
     assert mod.resolve_heading("Software.", rev) == "D012984"
     assert mod.resolve_heading("Demography", rev) == "D003733"
     assert mod.resolve_heading("Periodical", rev) is None
     assert mod.trim_heading(" Statistics. ") == "Statistics"
+
+
+def test_subdivisions_pair_per_field_real_bytes():
+    # Item 13: $x rides the $a it subdivides, in subfield order, real
+    # fixture bytes. 101301923 carries the trailing-period variant
+    # ('legislation & jurisprudence.') next to clean siblings in the
+    # SAME record - the live evidence for trim_qualifier's punct
+    # handling.
+    mod = _loader()
+    cat = {p["cid"]: p for s, k, p in _run(mod, "catline") if s == "ok"}
+    assert cat["9918332783906676"]["headings"] == [
+        ("COVID-19", ("economics",)), ("Poverty", ("economics",)),
+        ("Vulnerable Populations", ("legislation & jurisprudence",)),
+        ("United States", ()), ("Technical Report", ())]
+    assert cat["101301923"]["headings"] == [
+        ("Genetic Privacy", ("legislation & jurisprudence",)),
+        ("Genetic Testing", ("legislation & jurisprudence.",)),
+        ("Insurance, Health", ("legislation & jurisprudence",)),
+        ("Prejudice", ()), ("United States", ()), ("Legislation", ())]
+
+
+def test_qualifier_map_contrast_and_resolution():
+    # The deliberate item-13 contrast: descriptor map exact-cased
+    # (trim_heading NEVER lowercases), qualifier map LOWERCASE-keyed
+    # (live NLM fact: all 76 authority terms lowercase, MARC $x
+    # capitalizes, e.g. 'History' vs 'history').
+    mod = _loader()
+    qrev = {"economics": "Q000191", "history": "Q000266"}
+    assert mod.resolve_qualifier("Economics", qrev) == "Q000191"
+    assert mod.resolve_qualifier(" History. ", qrev) == "Q000266"
+    assert mod.resolve_qualifier("drug therapy", qrev) is None
+    assert mod.trim_qualifier(" Legislation & Jurisprudence.") == \
+        "legislation & jurisprudence"
+    # and the contrast: trim_heading keeps the case
+    assert mod.trim_heading("History.") == "History"
 
 
 def test_record_node_value_and_cross_source_guard():
@@ -298,6 +335,76 @@ def test_gzip_stream_accepted():
     assert sum(1 for s, k, p in got if s == "ok") == 5
 
 
+def test_qualifier_leaf_writes_and_evidence():
+    # Item 13 write path over the fake engine: bare edge first, depth-4
+    # leaf value "unrated" (named constant - MARC has no major-topic
+    # concept), unresolved $x kept as typed evidence with the dui it
+    # hung on, nonallowable pairs counted never dropped.
+    mod = _loader()
+    ydb = FakeYDB()
+    recs = _stream(mod, _synth(
+        ("245", " ", " ", [("a", "Qualified work.")]),
+        ("650", " ", "2", [("a", "Myasthenia Gravis"),
+                            ("x", "drug therapy"),
+                            ("x", "not a real subdivision")]),
+        leader="00763cam a2200289   4500"), source="catline")
+    assert recs[0][0] == "ok"
+    payload = recs[0][2]
+    rev = {"Myasthenia Gravis": "D009157"}
+    qrev = {"drug therapy": "Q000178"}
+    st = mod.apply_record(payload, "catline", ydb, rev, qrev,
+                          "2026", "2026-12-02")
+    key = "catline:%s" % payload["cid"]
+    # bare descriptor edge first, value = catalog_indexed (unchanged)
+    assert ydb.get("^meshEdge", (key, "D009157", "2026")) == b"catalog_indexed"
+    # depth-4 qualifier leaf: verdict "unrated", status NOT duplicated
+    assert ydb.get("^meshEdge", (key, "D009157", "2026", "Q000178")) == \
+        b"unrated"
+    assert st["edges"] == 1 and st["qual_edges"] == 1
+    # the unresolvable $x is typed evidence carrying its dui, never dropped
+    assert ydb.get("^entity",
+                   ("work", key, "unresolved_subdivision", "2")) == \
+        b"D009157~not a real subdivision"
+    assert st["unresolved_sub"] == 1
+    # no adjacency loaded: the resolved pair is non-allowable - kept,
+    # counted, never dropped
+    assert st["nonallowable"] == 1
+    # adjacency present -> not counted
+    ydb.set("^entity", ("mesh", "D009157", "qual", "Q000178"),
+            "drug therapy")
+    recs2 = _stream(mod, _synth(
+        ("245", " ", " ", [("a", "Qualified work.")]),
+        ("650", " ", "2", [("a", "Myasthenia Gravis"), ("x", "Drug Therapy.")]),
+        leader="00763cam a2200289   4500", cid="1000002"), source="catline")
+    st2 = mod.apply_record(recs2[0][2], "catline", ydb, rev, qrev,
+                           "2026", "2026-12-02")
+    assert st2["nonallowable"] == 0 and st2["unresolved_sub"] == 0
+    assert ydb.get("^meshEdge",
+                   ("catline:1000002", "D009157", "2026", "Q000178")) == \
+        b"unrated"
+
+
+def test_unresolved_heading_with_x_is_evidence_never_leaf():
+    # The parent-by-construction contract: a leaf is only possible when
+    # BOTH $a and $x resolved; an unresolvable $a makes the whole
+    # field evidence ("unresolved~<raw x>"), never a leaf on a DUI that
+    # does not exist.
+    mod = _loader()
+    ydb = FakeYDB()
+    recs = _stream(mod, _synth(
+        ("245", " ", " ", [("a", "Genre-ish work.")]),
+        ("650", " ", "2", [("a", "Not In Mesh"), ("x", "drug therapy")]),
+        leader="00763cam a2200289   4500"), source="catline")
+    st = mod.apply_record(recs[0][2], "catline", ydb, {}, {"drug therapy": "Q000178"},
+                          "2026", "2026-12-02")
+    assert st["edges"] == 0 and st["qual_edges"] == 0
+    assert st["unresolved"] == 1 and st["unresolved_sub"] == 1
+    key = "catline:%s" % recs[0][2]["cid"]
+    assert ydb.get("^entity",
+                   ("work", key, "unresolved_subdivision", "1")) == \
+        b"unresolved~drug therapy"
+
+
 def test_churn_gate():
     mod = _loader()
     assert mod._needs_write(None, "x") is True
@@ -329,13 +436,22 @@ def test_walk_level_real_binding_node_end():
             raise self.YDBNodeEnd()
 
         def get(self, name, subs):
-            return {"D012984": "Software", "D003733": "Demography"}[subs[1]].encode("utf-8")
+            return {"D012984": "Software", "D003733": "Demography",
+                    "Q000191": "economics"}[subs[1]].encode("utf-8")
 
-    ydb = RealLikeYDB(["D012984", "D003733"])
-    assert list(mod._walk_level(ydb, "^entity", ("mesh",))) == ["D003733", "D012984"]
+    ydb = RealLikeYDB(["D012984", "D003733", "Q000191"])
+    assert list(mod._walk_level(ydb, "^entity", ("mesh",))) == \
+        ["D003733", "D012984", "Q000191"]
     rev, collisions = mod.build_mesh_reverse_map(ydb)
     assert rev == {"Software": "D012984", "Demography": "D003733"}
     assert collisions == []
+    # item-13 D/Q gate: the qualifier node shares the "mesh" family but
+    # MUST stay out of the descriptor map (lowercase "economics" would
+    # otherwise shadow real heading lookups)
+    assert "economics" not in rev
+    qrev, qcollisions = mod.build_qual_reverse_map(ydb)
+    assert qrev == {"economics": "Q000191"}
+    assert qcollisions == []
 
     # fake/older bindings signal via YDBError with code, no dedicated class
     class CodeSignalYDB:
@@ -673,11 +789,11 @@ def test_revival_clears_ledger_and_counts():
             "marcxml~serline~2026-11-30~" + payload["cid"])
     mod.tombstone_idxdel(ydb, payload["cid"], "2026-12-01")
     assert ydb.get("^load", ("idxdel", payload["cid"])) is not None
-    st = mod.apply_record(payload, "serline", ydb, {}, "2026", "2026-12-02")
+    st = mod.apply_record(payload, "serline", ydb, {}, {}, "2026", "2026-12-02")
     assert st["revived"] == 1
     assert ydb.get("^load", ("idxdel", payload["cid"])) is None
     # the re-run is NOT a revival (churn-gated re-apply)
-    st2 = mod.apply_record(payload, "serline", ydb, {}, "2026", "2026-12-02")
+    st2 = mod.apply_record(payload, "serline", ydb, {}, {}, "2026", "2026-12-02")
     assert st2["revived"] == 0
 
 
@@ -765,7 +881,7 @@ def test_cross_owned_node_skips_loudly_owner_keeps_ledger():
     # the other line owns the node, and it sits in the tombstone ledger
     ydb.set("^record", ("marc", cid), "marcxml~serline~2026-12-01~" + cid)
     mod.tombstone_idxdel(ydb, cid, "2026-12-01")
-    st = mod.apply_record(payload, "catline", ydb, {}, "2026", "2026-12-02")
+    st = mod.apply_record(payload, "catline", ydb, {}, {}, "2026", "2026-12-02")
     assert st.get("cross_owner") == 1
     assert st["writes"] == 0
     # the owner's node AND its ledger entry are intact (a non-owning
@@ -777,7 +893,7 @@ def test_cross_owned_node_skips_loudly_owner_keeps_ledger():
     ser = _stream(mod, _synth(("245", " ", " ", [("a", "Cross-published serial.")]),
                               ("022", " ", " ", [("l", "0022-8621")]), cid=cid),
                   source="serline")
-    st2 = mod.apply_record(ser[0][2], "serline", ydb, {}, "2026", "2026-12-02")
+    st2 = mod.apply_record(ser[0][2], "serline", ydb, {}, {}, "2026", "2026-12-02")
     assert "cross_owner" not in st2
     assert st2["revived"] == 1
     assert ydb.get("^load", ("idxdel", cid)) is None
@@ -793,7 +909,7 @@ def test_malformed_record_node_still_aborts():
     payload = work[0][2]
     ydb.set("^record", ("marc", payload["cid"]), "value-without-tildes")
     try:
-        mod.apply_record(payload, "catline", ydb, {}, "2026", "2026-12-02")
+        mod.apply_record(payload, "catline", ydb, {}, {}, "2026", "2026-12-02")
         raise AssertionError("malformed node value must abort")
     except RuntimeError as exc:
         assert "malformed node value" in str(exc)

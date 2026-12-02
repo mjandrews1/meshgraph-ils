@@ -4,7 +4,8 @@
 ; Depth contract: trigger signatures match the EXACT subscript depth of the
 ; write, so each write matches exactly one line per command. ^entity
 ; writes at depths 1-6, ^mesh writes at depths 1-5, and ^meshEdge writes
-; at depths 1-3 are logged; deeper writes or
+; at depths 1-4 (the item-13 qualifier leaf is depth 4: ilszme4) are
+; logged; deeper writes or
 ; writes to bare ^entity/^mesh are OUT of contract (loader discipline;
 ; the daemon reconciles from ^entity truth per record, and rebuild ==
 ; identity, so an unlogged shape cannot silently poison the projection -
@@ -28,3 +29,4 @@
 +^meshEdge(work=:) -commands=S,K,ZK -name=ilszme1 -xecute="do MED^ZCHGTRIG"
 +^meshEdge(work=:,*) -commands=S,K,ZK -name=ilszme2 -xecute="do MED^ZCHGTRIG"
 +^meshEdge(work=:,*,*) -commands=S,K,ZK -name=ilszme3 -xecute="do MED^ZCHGTRIG"
++^meshEdge(work=:,*,*,*) -commands=S,K,ZK -name=ilszme4 -xecute="do MED^ZCHGTRIG"

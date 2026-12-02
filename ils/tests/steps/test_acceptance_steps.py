@@ -153,6 +153,9 @@ def citation_indexed_2026(engine_ctx, ydb, tnt):
                     continue
                 rows = tnt.select("mesh_edge", (dui,), index="dui_version",
                                   limit=1001)
+                # item-13: the facet counts descriptor rows only
+                # (qual ""); qualifier rows are per-heading refinements
+                rows = [t for t in rows if t[3] == ""]
                 if len(rows) > 1000:
                     continue  # cap could hide the edge: not a facet proof
                 edge = (wid, dui, ver)
@@ -246,9 +249,11 @@ def mixed_population_fixture(engine_ctx, ydb, tnt):
                 break
             rows = tnt.select("mesh_edge", (dui,), index="dui_version",
                               limit=1001)
+            # item-13: descriptor rows only (qual ""); status is index 4
+            rows = [t for t in rows if t[3] == ""]
             if len(rows) > 1000:
                 continue
-            statuses = {tuple(t)[3] for t in rows}
+            statuses = {t[4] for t in rows}
             if {"medline_indexed", "catalog_indexed"} <= statuses:
                 found = dui
                 break

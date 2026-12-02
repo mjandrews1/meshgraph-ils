@@ -16,9 +16,24 @@ Design contracts honored (recorded decisions, not re-derived here):
               |"year"|"availability")               = attribute
       ^entity("work", "PMID_<pmid>", "author", "<n>") = name~kind[~init_only]
       ^meshEdge("PMID_<pmid>", <dui>, <ver>)         = indexing_status
+      ^meshEdge("PMID_<pmid>", <dui>, <ver>, <qui>) = major | minor
       ^record("pubmed", "PMID_<pmid>") = format~source~date~parentId
     (binding ER schema, ils-design.md: ^entity("work",PMID_...) core +
     indexing_status; ^meshEdge(work,dui,ver); ^record(node).)
+  * QUALIFIER LEAVES (item 13, qualifier-enrichment slice, Mark's
+    confirmed edge-shape decision): the bare descriptor edge
+    (wid,dui,ver)=indexing_status stays EXACTLY as it was (churn-free:
+    existing leaves untouched, status never re-valued); each
+    MeshHeading/QualifierName adds a depth-4 leaf whose VALUE is the
+    MajorTopicYN verdict mapped to the verdict vocabulary {"major",
+    "minor"} (anything but Y/N is a trusted-source abort). The verdict
+    vocabulary is a NEW vocabulary, deliberately NOT an indexing
+    status, and never mixes into one field. STATUS IS NEVER DUPLICATED
+    on the leaf: it is inherited from the parent bare edge (node-
+    invariant by construction - one source per node). Descriptor-level
+    MajorTopicYN (the Y/N on DescriptorName itself) stays DEFERRED:
+    capturing it would re-value the bare edge, violating the
+    churn-free decision; that is a later slice's call to make.
   * indexing_status exists on EVERY citation (binding rule 1: MeSH-layer
     queries never silently mix indexed and unindexed populations). The
     status also rides ALONG each mesh edge so the gate works per-edge.
@@ -110,6 +125,10 @@ RECORD_GLOBAL = "^record"
 LOAD_FAMILY = "pubmed"
 PMID_RE = re.compile(r"^\d{1,9}$")
 DUI_RE = re.compile(r"^D\d{6,9}$")
+QUI_RE = re.compile(r"^Q\d{6,9}$")
+# MajorTopicYN -> the verdict vocabulary (item 13): a NEW vocabulary,
+# deliberately NOT an indexing status; the depth-4 leaf value.
+VERDICT = {"Y": "major", "N": "minor"}
 YEAR_MIN = 1800
 YEAR_MAX = 2100          # outer [pdat] range; live-verified: 2 epub-dated
                           # MG records sit in 2027:2100; 2100 is safe margin
@@ -346,12 +365,26 @@ def _parse_article(elem):
         raise ValueError("author with empty name for PMID %s (trusted source, aborting)" % pmid)
 
     mesh = []
-    for d in mc.findall("MeshHeadingList/MeshHeading/DescriptorName"):
-        ui = d.get("UI") or ""
+    for h in mc.findall("MeshHeadingList/MeshHeading"):
+        d = h.find("DescriptorName")
+        ui = (d.get("UI") if d is not None else "") or ""
         if not DUI_RE.match(ui):
             raise ValueError("malformed DescriptorName UI %r for PMID %s (trusted source, aborting)"
                              % (ui, pmid))
-        mesh.append(ui)
+        quals = []
+        for q in h.findall("QualifierName"):
+            qui = q.get("UI") or ""
+            if not QUI_RE.match(qui):
+                raise ValueError(
+                    "malformed QualifierName UI %r for PMID %s (trusted source, aborting)"
+                    % (qui, pmid))
+            yn = q.get("MajorTopicYN") or ""
+            if yn not in ("Y", "N"):
+                raise ValueError(
+                    "malformed MajorTopicYN %r for PMID %s qualifier %s "
+                    "(trusted source, aborting)" % (yn, pmid, qui))
+            quals.append((qui, yn))
+        mesh.append((ui, tuple(quals)))
     return {
         "pmid": pmid,
         "status": status,
@@ -402,7 +435,8 @@ def _needs_write(cur, value):
 
 
 def apply_record(rec, yottadb, version, asof, dangling_probe=True):
-    """Write one citation's globals; returns (writes, skips, edges, dangling).
+    """Write one citation's globals; returns (writes, skips, edges,
+    qualedges, dangling, qdangling).
 
     ALLOWED WRITE FAMILIES (anti-fix audit harness relies on this):
     ^entity("work",...), ^meshEdge(...), ^record("pubmed",...), ^load.
@@ -411,7 +445,7 @@ def apply_record(rec, yottadb, version, asof, dangling_probe=True):
     owns those).
     """
     wid = "PMID_" + rec["pmid"]
-    writes = skips = edges = dangling = 0
+    writes = skips = edges = qualedges = dangling = qdangling = 0
 
     def gated_set(name, subs, value):
         nonlocal writes, skips
@@ -438,14 +472,21 @@ def apply_record(rec, yottadb, version, asof, dangling_probe=True):
     for n, name, kind, flag in rec["authors"]:
         gated_set(ENTITY_GLOBAL, (WORK_FAMILY, wid, "author", str(n)),
                   "~".join(x for x in (name, kind, flag) if x))
-    for ui in rec["mesh"]:
+    for ui, quals in rec["mesh"]:
         gated_set(MESHEDGE_GLOBAL, (wid, ui, version), rec["status"])
         edges += 1
         if dangling_probe and yottadb.get(ENTITY_GLOBAL, (MESH_FAMILY, ui)) is None:
             dangling += 1
+        for qui, yn in quals:
+            # depth-4 qualifier leaf: bare edge first (parent exists by
+            # construction), verdict in the value, status inherited.
+            gated_set(MESHEDGE_GLOBAL, (wid, ui, version, qui), VERDICT[yn])
+            qualedges += 1
+            if dangling_probe and yottadb.get(ENTITY_GLOBAL, (MESH_FAMILY, qui)) is None:
+                qdangling += 1
     gated_set(RECORD_GLOBAL, (LOAD_FAMILY, wid),
               "pubmed-xml~pubmed~%s~%s" % (asof, wid))
-    return writes, skips, edges, dangling
+    return writes, skips, edges, qualedges, dangling, qdangling
 
 
 def main(argv=None):
@@ -487,6 +528,7 @@ def main(argv=None):
         reference, files = fetch_buckets(args.term, args.data_dir)
 
     seen = distinct = dupes = writes = skips = edges = dangling = authors = 0
+    qualedges = qdangling = 0
     run_pmids = set()
     for path, lo, hi, n in files:
         with _open_stream(path) as stream:
@@ -500,11 +542,13 @@ def main(argv=None):
                     dupes += 1
                     continue
                 run_pmids.add(rec["pmid"])
-                w, s, e, d = apply_record(rec, yottadb, version, asof)
+                w, s, e, qe, d, qd = apply_record(rec, yottadb, version, asof)
                 writes += w
                 skips += s
                 edges += e
+                qualedges += qe
                 dangling += d
+                qdangling += qd
                 authors += len(rec["authors"])
                 distinct += 1
                 if args.max and distinct >= args.max:
@@ -530,8 +574,8 @@ def main(argv=None):
         print("  buckets: %d (year-range split, cap %d)" % (len(files), SPLIT_THRESHOLD))
     print("  citations: seen=%d distinct=%d dupes-across-buckets=%d (%s)"
           % (seen, distinct, dupes, flag))
-    print("  writes: applied=%d skipped-unchanged=%d mesh-edges=%d authors=%d"
-          % (writes, skips, edges, authors))
+    print("  writes: applied=%d skipped-unchanged=%d mesh-edges=%d qual-edges=%d authors=%d"
+          % (writes, skips, edges, qualedges, authors))
     if reference is not None and distinct < reference:
         print("  WARNING: distinct %d < esearch count %d (delta %d): date-bucket "
               "fetch is a heuristic partition; a re-run converges"
@@ -540,6 +584,10 @@ def main(argv=None):
         print("  WARNING: %d mesh edges reference a descriptor UI not in "
               "^entity(\"mesh\",...): edges kept (fail-closed at the query "
               "choke point); check the MeSH load" % dangling)
+    if qdangling:
+        print("  WARNING: %d qualifier edges reference a qualifier UI not in "
+              "^entity(\"mesh\",...): edges kept (fail-closed at the query "
+              "choke point); check the MeSH load (qual{release}.xml)" % qdangling)
     print("  rate: %.0f/s over %.1fs" % (rate, elapsed))
     return 0
 

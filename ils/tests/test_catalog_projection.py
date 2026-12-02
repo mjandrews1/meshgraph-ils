@@ -161,7 +161,12 @@ def test_catalog_shapes_are_globals_faithful(tnt, ydb):
         )
     rows = tnt.select(MESHEDGE, ("PMID_",), iterator=ITERATOR_GE, limit=1)
     assert rows, "mesh_edge space has no PMID_ tuple - run the rebuild"
-    node, dui, ver, st, link_id = tuple(rows[0])
+    node, dui, ver, qual, st, verdict, link_id = tuple(rows[0])
+    # PK order puts the qual="" descriptor row first under any
+    # (node, dui, ver), so the first PMID_ row is always a descriptor
+    assert qual == "" and verdict == "", (
+        "first mesh_edge row must be a descriptor row (qual sorts first)"
+    )
     assert link_id == "", "link_id must stay empty until the linking slice"
     v = ydb.get("^meshEdge", (node, dui, ver))
     assert st == (v.decode("utf-8") if v is not None else ""), (
@@ -184,6 +189,9 @@ def test_daemon_catalog_reconcile(tnt, ydb, daemon_mod):
         ydb.set("^entity", ("work", WID, "indexing_status"), "medline_indexed")
         ydb.set("^meshEdge", (WID, "D000001", "2026"), "medline_indexed")
         ydb.set("^meshEdge", (WID, "D009158", "2026"), "medline_indexed")
+        # item 13: a qualifier leaf under the D000001 bare edge - the
+        # depth-4 value is the VERDICT, never a status
+        ydb.set("^meshEdge", (WID, "D000001", "2026", "Q000000981"), "major")
         ydb.set("^entity", ("work", WID2), "Ilstest Marc Sentinel")
         ydb.set("^entity", ("work", WID2, "indexing_status"), "catalog_indexed")
         ydb.set("^meshEdge", (WID2, "D000002", "2026"), "catalog_indexed")
@@ -198,23 +206,42 @@ def test_daemon_catalog_reconcile(tnt, ydb, daemon_mod):
         assert tuple(tnt.select(CITATION, (WID2,))[0]) == (
             WID2, "Ilstest Marc Sentinel", "", "catalog_indexed", "")
         assert sorted(tuple(t) for t in _prefix(tnt, MESHEDGE, WID)) == [
-            (WID, "D000001", "2026", "medline_indexed", ""),
-            (WID, "D009158", "2026", "medline_indexed", ""),
+            (WID, "D000001", "2026", "", "medline_indexed", "", ""),
+            (WID, "D000001", "2026", "Q000000981",
+             "medline_indexed", "major", ""),
+            (WID, "D009158", "2026", "", "medline_indexed", "", ""),
         ]
         assert _prefix(tnt, MESHEDGE, WID2) == [
-            (WID2, "D000002", "2026", "catalog_indexed", "")
+            (WID2, "D000002", "2026", "", "catalog_indexed", "", "")
         ]
 
-        # Drift bites: status, extra tuple, link_id - reconcile must
+        # Drift bites: status, extra tuple, link_id, and the two
+        # qualifier drifts (verdict and status echo) - reconcile must
         # delete every tuple not in truth (or with a foreign link_id).
-        tnt.replace(MESHEDGE, (WID, "D000001", "2026", "WRONG", ""))
-        tnt.replace(MESHEDGE, (WID, "D999999", "2026", "medline_indexed", ""))
-        tnt.replace(MESHEDGE, (WID, "D009158", "2026", "medline_indexed", "L1"))
+        tnt.replace(MESHEDGE, (WID, "D000001", "2026", "", "WRONG", "", ""))
+        tnt.replace(MESHEDGE, (WID, "D999999", "2026", "", "medline_indexed", "", ""))
+        tnt.replace(
+            MESHEDGE, (WID, "D009158", "2026", "", "medline_indexed", "", "L1"))
+        tnt.replace(  # qualifier row with a foreign verdict value
+            MESHEDGE, (WID, "D000001", "2026", "Q000000981",
+                       "medline_indexed", "minor", ""))
         daemon_mod._project_mesh_edge(WID)
         assert sorted(tuple(t) for t in _prefix(tnt, MESHEDGE, WID)) == [
-            (WID, "D000001", "2026", "medline_indexed", ""),
-            (WID, "D009158", "2026", "medline_indexed", ""),
+            (WID, "D000001", "2026", "", "medline_indexed", "", ""),
+            (WID, "D000001", "2026", "Q000000981",
+             "medline_indexed", "major", ""),
+            (WID, "D009158", "2026", "", "medline_indexed", "", ""),
         ], "reconcile must delete drifted, extra and link-id tuples"
+        tnt.replace(  # qualifier row whose status echo drifted
+            MESHEDGE, (WID, "D000001", "2026", "Q000000981",
+                       "catalog_indexed", "major", ""))
+        daemon_mod._project_mesh_edge(WID)
+        assert sorted(tuple(t) for t in _prefix(tnt, MESHEDGE, WID)) == [
+            (WID, "D000001", "2026", "", "medline_indexed", "", ""),
+            (WID, "D000001", "2026", "Q000000981",
+             "medline_indexed", "major", ""),
+            (WID, "D009158", "2026", "", "medline_indexed", "", ""),
+        ], "reconcile must delete drifted, extra, link-id and qualifier drift"
 
         # Kill paths: a killed ^meshEdge node empties the node's whole
         # prefix; a killed work node deletes its citation tuple. Kill

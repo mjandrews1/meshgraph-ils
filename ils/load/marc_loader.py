@@ -16,6 +16,7 @@ Design contracts honored (recorded decisions, not re-derived here):
       ^issn(<norm raw ISSN>)                    = serial key (redirect)
       ^suc(<serial key>, <seq>)                 = tag~key-or-unresolved~title
       ^meshEdge(<work|serial key>, <dui>, <ver>) = catalog_indexed
+      ^meshEdge(<work|serial key>, <dui>, <ver>, <qui>) = unrated
       ^record("marc", <c_id>)                  = marcxml~<src>~<asof>~<c_id>
   * LEADER-SOURCE OWNERSHIP: leader pos7 's' is serial processing and is
     ONLY applied from --source serline; any other pos7 is monograph
@@ -60,9 +61,11 @@ Design contracts honored (recorded decisions, not re-derived here):
     +$d), corporate = $a (+every $b); the skeleton's lc=ind2 flag is
     dropped (live-dead: author-field ind2 is always blank).
   * MeSH headings: 6XX with ind2=2 (650 topical, 651 geographic, 655
-    genre; $x subdivisions deferred to the qualifier-enrichment slice)
-    resolve against the MeSH preferred-term reverse map built from
-    ^entity("mesh", <dui>) at load time. Resolved headings write
+    genre; $x subdivisions landed with the item-13 qualifier-enrichment
+    slice) resolve against the MeSH preferred-term reverse map built from
+    ^entity("mesh", <dui>) at load time (D-UIs only: qualifier nodes
+    share the family and are excluded from the descriptor map by the
+    UI gate). Resolved headings write
     ^meshEdge(...)= "catalog_indexed" (the new indexing status for
     catalog-recorded indexing; the query gate widens at the serving
     slice) and ^entity(...,"indexing_status")= "catalog_indexed". An
@@ -70,6 +73,29 @@ Design contracts honored (recorded decisions, not re-derived here):
     as typed evidence ^entity(<key>,"unresolved_heading",<n>)=<raw
     heading>, counted+WARNed (live: 64/65 sampled headings resolve;
     the miss was a 655 genre term - kept, not dropped).
+  * QUALIFIER SUBDIVISIONS (item 13, Mark's confirmed scope decision):
+    each $x of a 6XX ind2=2 field resolves through a SEPARATE
+    qualifier reverse map built from the qualifier nodes
+    (^entity("mesh", <qui>), Q-UIs only). The map is LOWERCASE-keyed -
+    a live NLM fact: all 76 qualifier preferred terms are lowercase
+    while MARC $x capitalizes ("History" vs "history"); this is the
+    deliberate contrast with the descriptor map, which stays
+    exact-cased (trim_heading NEVER lowercases). An UNRESOLVED $x has
+    no QUI, so no leaf is possible: it is kept as typed evidence
+    ^entity(<key>,"unresolved_subdivision",<n>)=<dui-or-unresolved>~<raw
+    $x>, counted+WARNed, never dropped (mirrors unresolved_heading).
+    A resolved pair writes the depth-4 leaf
+    ^meshEdge(key,dui,ver,qui)= "unrated": the verdict vocabulary is
+    {"major","minor"} (PubMed's MajorTopicYN) plus "unrated" - the MARC
+    source carries NO major-topic concept, and "unrated" is a named
+    constant, never a guess and never a fabricated Y or N. The bare
+    descriptor edge is written FIRST (the parent exists by
+    construction) and its value stays catalog_indexed; status is never
+    duplicated on the leaf. A resolved (dui,qui) pair ABSENT from the
+    MeSH adjacency (^entity("mesh",dui,"qual",qui), loaded by
+    mesh_loader from desc's AllowableQualifiersList) is kept +
+    WARN-counted, never dropped: the record's assertion is evidence,
+    and the count is a fact about catalog-vs-thesaurus drift.
   * Succession (780 predecessor / 785 successor): two-phase, because
     order-in-file must not decide resolvability. Phase 1 loads
     entities and collects candidates; phase 2 resolves each
@@ -160,6 +186,8 @@ NODEEND_TEXT = "NODEEND"  # %YDB-E-NODEEND token in wrapper error messages
 HEADING_TAGS = ("650", "651", "655")
 PERSON_TAGS = {"100": "main", "700": "added"}
 CORPORATE_TAGS = {"110": "main", "710": "added"}
+MESH_DUI_RE = re.compile(r"^D\d{6,9}$")
+MESH_QUI_RE = re.compile(r"^Q\d{6,9}$")
 
 
 def resolve_ydb_dist():
@@ -279,12 +307,17 @@ def _walk_level(yottadb, name, subs):
 
 def build_mesh_reverse_map(yottadb):
     """preferred-term -> DUI from ^entity("mesh", <dui>) (mesh_loader
-    stores the preferred term as the core value). Collisions across
+    stores the preferred term as the core value). D-UIs ONLY: since the
+    item-13 thesaurus slice, qualifier nodes (Q-UIs) share the "mesh"
+    family and MUST stay out of the descriptor map (item 13 contract;
+    the D/Q prefix disjointness is the gate). Collisions across
     DUIs are counted and surfaced: the map stays exact-match, last wins
     is NOT silent."""
     rev = {}
     collisions = []
     for dui in _walk_level(yottadb, ENTITY_GLOBAL, (MESH_FAMILY,)):
+        if not MESH_DUI_RE.match(dui):
+            continue
         val = yottadb.get(ENTITY_GLOBAL, (MESH_FAMILY, dui))
         if val is None:
             continue
@@ -295,9 +328,46 @@ def build_mesh_reverse_map(yottadb):
     return rev, collisions
 
 
+def build_qual_reverse_map(yottadb):
+    """lowercased qualifier term -> QUI from ^entity("mesh", <qui>).
+
+    The deliberate contrast with build_mesh_reverse_map: LOWERCASE-keyed
+    (live NLM fact: all 76 qualifier preferred terms are lowercase
+    while MARC $x capitalizes, e.g. "History" vs "history"). Q-UIs
+    only, same walk. Collisions across QUIs are counted and surfaced,
+    never silent."""
+    qrev = {}
+    collisions = []
+    for qui in _walk_level(yottadb, ENTITY_GLOBAL, (MESH_FAMILY,)):
+        if not MESH_QUI_RE.match(qui):
+            continue
+        val = yottadb.get(ENTITY_GLOBAL, (MESH_FAMILY, qui))
+        if val is None:
+            continue
+        term = trim_qualifier(val.decode("utf-8"))
+        if term in qrev and qrev[term] != qui:
+            collisions.append((term, qrev[term], qui))
+        qrev[term] = qui
+    return qrev, collisions
+
+
+def trim_qualifier(raw):
+    """Qualifier text -> comparable form: whitespace collapsed, trailing
+    punctuation removed, LOWERCASED (the qualifier-map contrast with
+    trim_heading, which never lowercases - recorded live fact: all 76
+    authority terms are lowercase, MARC $x capitalizes)."""
+    v = LCCN_WS_RE.sub(" ", (raw or "").strip()).strip()
+    return v.rstrip(".,;:").strip().lower()
+
+
 def resolve_heading(heading, rev):
     """6XX $a -> DUI or None. Pure (testable without the engine)."""
     return rev.get(trim_heading(heading))
+
+
+def resolve_qualifier(sub, qrev):
+    """6XX $x -> QUI or None. Pure (testable without the engine)."""
+    return qrev.get(trim_qualifier(sub))
 
 
 def resolve_issn_form(yottadb, form):
@@ -458,7 +528,7 @@ def parse_record(elem, source):
     collection = None
     title = None
     agents = []             # (kind, heading, role)
-    headings = []           # raw 6XX ind2=2 $a texts
+    headings = []           # 6XX ind2=2 per-field pairs: ($a, ($x, ...))
     succession = []         # (tag, x, w, t)
     for tag, ind1, ind2, subs in _datafields(elem):
         if tag == "022":
@@ -511,7 +581,11 @@ def parse_record(elem, source):
                 if not a:
                     raise ValueError(
                         "6XX ind2=2 without $a for %s (trusted source, aborting)" % cid)
-                headings.append(a)
+                # per-field pairing (item 13): the $x list rides the $a it
+                # subdivides, in subfield order; $y/$z stay out of scope
+                # (chronological/geographic are not MeSH qualifiers).
+                xs = [v.strip() for c, v in subs if c == "x" and v and v.strip()]
+                headings.append((a, tuple(xs)))
         elif tag in ("780", "785"):
             succession.append((tag, _sub(subs, "x"), _sub(subs, "w"), _sub(subs, "t")))
     if collection == "IDXDEL":
@@ -582,7 +656,7 @@ def tombstone_idxdel(yottadb, cid, asof):
     return "tombstoned"
 
 
-def apply_record(rec, src, yottadb, rev, version, asof):
+def apply_record(rec, src, yottadb, rev, qrev, version, asof):
     """Write one catalog record's globals; returns a stats dict.
 
     ALLOWED WRITE FAMILIES (anti-fix audit harness relies on this):
@@ -592,6 +666,7 @@ def apply_record(rec, src, yottadb, rev, version, asof):
     decision (binding rules; the offline linking job owns those).
     """
     stats = {"writes": 0, "skips": 0, "edges": 0, "unresolved": 0,
+             "qual_edges": 0, "unresolved_sub": 0, "nonallowable": 0,
              "agents": 0, "redirects": 0, "bad_issn": rec["bad_issn"],
              "bad_issn_l": rec["bad_issn_l"], "revived": 0}
 
@@ -663,7 +738,8 @@ def apply_record(rec, src, yottadb, rev, version, asof):
                   (AGENT_FAMILY, "~".join((kind, heading, "%s:%s" % (src, rec["cid"])))),
                   role)
         stats["agents"] += 1
-    for i, heading in enumerate(rec["headings"], start=1):
+    sub_n = 0
+    for i, (heading, xs) in enumerate(rec["headings"], start=1):
         dui = resolve_heading(heading, rev)
         if dui is None:
             gated_set(ENTITY_GLOBAL, (family, key, "unresolved_heading", str(i)),
@@ -672,6 +748,30 @@ def apply_record(rec, src, yottadb, rev, version, asof):
         else:
             gated_set(MESHEDGE_GLOBAL, (key, dui, version), CATALOG_STATUS)
             stats["edges"] += 1
+        # $x subdivisions (item 13): resolved or not, NOTHING is dropped;
+        # evidence keeps the dui it hung on ("unresolved" when the $a
+        # itself did not resolve). A leaf is only possible when BOTH the
+        # $a and the $x resolved: the parent bare edge must exist by
+        # construction, and an unresolvable $a makes the whole field
+        # unresolved evidence (never a leaf on a None DUI).
+        for x in xs:
+            sub_n += 1
+            qui = resolve_qualifier(x, qrev)
+            if qui is None or dui is None:
+                gated_set(ENTITY_GLOBAL,
+                          (family, key, "unresolved_subdivision", str(sub_n)),
+                          "%s~%s" % (dui if dui else "unresolved", x))
+                stats["unresolved_sub"] += 1
+            else:
+                # bare edge first: the parent (key,dui,version) exists by
+                # construction; verdict "unrated" (MARC has no major-topic
+                # concept; named constant, never a fabricated Y or N).
+                gated_set(MESHEDGE_GLOBAL, (key, dui, version, qui),
+                          "unrated")
+                stats["qual_edges"] += 1
+                if yottadb.get(ENTITY_GLOBAL,
+                               (MESH_FAMILY, dui, "qual", qui)) is None:
+                    stats["nonallowable"] += 1
     stats["key"] = key
     return stats
 
@@ -814,6 +914,11 @@ def main(argv=None):
         print("  WARNING: %d MeSH preferred terms carry more than one DUI "
               "(exact-match map, last wins): %s"
               % (len(collisions), collisions[:5]))
+    qrev, qcollisions = build_qual_reverse_map(yottadb)
+    if qcollisions:
+        print("  WARNING: %d qualifier terms carry more than one QUI "
+              "(lowercase map, last wins): %s"
+              % (len(qcollisions), qcollisions[:5]))
 
     t0 = time.perf_counter()
     ts = int(time.time())
@@ -824,6 +929,7 @@ def main(argv=None):
     cross_own = 0          # cross-published 001s: node owned by other source
     cross_samples = []     # first 5 c_ids for the WARN
     edges = unresolved = agents = redirects = bad_issn = bad_issn_l = 0
+    qual_edges = unresolved_sub = nonallowable = 0
     idx_tomb = idx_repeat = idx_deferred = revived = merged = 0
     key_owners = {}       # serial key -> first claiming c_id (this run)
     merged_keys = []      # first (key, first_cid, second_cid) for the WARN
@@ -848,7 +954,7 @@ def main(argv=None):
                     else:
                         skipped_own += 1
                     continue
-                st = apply_record(payload, src, yottadb, rev, version, asof)
+                st = apply_record(payload, src, yottadb, rev, qrev, version, asof)
                 if st.get("cross_owner"):
                     # the existing owner keeps the node; NOT applied
                     cross_own += 1
@@ -859,6 +965,9 @@ def main(argv=None):
                 skips += st["skips"]
                 edges += st["edges"]
                 unresolved += st["unresolved"]
+                qual_edges += st["qual_edges"]
+                unresolved_sub += st["unresolved_sub"]
+                nonallowable += st["nonallowable"]
                 agents += st["agents"]
                 redirects += st["redirects"]
                 bad_issn += st["bad_issn"]
@@ -902,16 +1011,17 @@ def main(argv=None):
     yottadb.set(LOAD_GLOBAL, (LOAD_FAMILY, "source"), src)
     yottadb.set(LOAD_GLOBAL, (LOAD_FAMILY, "asof"), str(ts))
     yottadb.set(LOAD_GLOBAL, (LOAD_FAMILY, "runs", str(ts)),
-                "%s,%d,%d,%d,%d,%d,%d,%d,%d,%.0f/s,%s"
+                "%s,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%.0f/s,%s"
                 % (src, seen, applied, skipped_own, skipped_idx, writes, skips,
-                   edges, agents, rate, flag))
+                   edges, qual_edges, unresolved, unresolved_sub, nonallowable,
+                   agents, rate, flag))
 
     print("MARC load source=%s" % src)
     print("  records: seen=%d applied=%d skipped-owner=%d skipped-idxdel=%d (%s)"
           % (seen, applied, skipped_own, skipped_idx, flag))
     print("  writes: applied=%d skipped-unchanged=%d mesh-edges=%d "
-          "unresolved-headings=%d agents=%d issn-redirects=%d"
-          % (writes, skips, edges, unresolved, agents, redirects))
+          "qual-edges=%d unresolved-headings=%d agents=%d issn-redirects=%d"
+          % (writes, skips, edges, qual_edges, unresolved, agents, redirects))
     if src == "serline":
         print("  succession: resolved=%d unresolved=%d" % (suc_res, suc_unres))
     if args.join_citations:
@@ -957,6 +1067,14 @@ def main(argv=None):
     if unresolved:
         print("  WARNING: %d headings unresolved against MeSH (kept as "
               "unresolved_heading evidence, no edge possible)" % unresolved)
+    if unresolved_sub:
+        print("  WARNING: %d $x subdivisions unresolved against the qualifier "
+              "authority (kept as unresolved_subdivision evidence, no leaf "
+              "possible) - $y/$z are out of scope by design" % unresolved_sub)
+    if nonallowable:
+        print("  WARNING: %d resolved (dui,qui) pairs absent from the MeSH "
+              "adjacency (kept, never dropped: catalog-vs-thesaurus drift "
+              "is a recorded fact, not a repair)" % nonallowable)
     if suc_unres:
         print("  WARNING: %d succession counterparts unresolved (kept as "
               "explicit unresolved edges)" % suc_unres)

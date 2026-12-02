@@ -217,9 +217,14 @@ def browse(db, dui, version):
 
 
 def facet(db, dui, version, status):
-    """GET /opac/facet/<dui>: mesh_edge rows for one descriptor."""
+    """GET /opac/facet/<dui>: mesh_edge rows for one descriptor.
+
+    Item-13 shape: qualifier rows (qual != "") are per-heading
+    refinements; the facet stays one row per work, so only descriptor
+    rows (qual == "") are counted, whose status is the bare edge's."""
     rows = _rows(db.select(MESH_EDGE_SPACE, (dui,),
                             index=MESH_EDGE_DUI_INDEX))
+    rows = [t for t in rows if t[3] == ""]
     if not version:
         version = max((t[2] for t in rows), default="")
     rows = [t for t in rows if t[2] == version]
@@ -227,11 +232,11 @@ def facet(db, dui, version, status):
         status_filter = "all"
     elif status:
         status_filter = status
-        rows = [t for t in rows if t[3] == status]
+        rows = [t for t in rows if t[4] == status]
     else:
         status_filter = "default-indexed"
-        rows = [t for t in rows if t[3] in DEFAULT_INDEXED]
-    results = [{"work_id": t[0], "status": t[3]} for t in rows[:RESULT_CAP]]
+        rows = [t for t in rows if t[4] in DEFAULT_INDEXED]
+    results = [{"work_id": t[0], "status": t[4]} for t in rows[:RESULT_CAP]]
     return 200, {
         "dui": dui,
         "version": version,

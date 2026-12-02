@@ -143,7 +143,7 @@ def test_mesh_ui_gate():
     mod = _loader()
     # the real MEDLINE records carry D009157 (Myasthenia Gravis) edges
     got = _fixture_records(mod)
-    assert "D009157" in got[0]["mesh"]
+    assert "D009157" in [d for d, _ in got[0]["mesh"]]
     # a malformed DescriptorName UI aborts (same D\d{6,9} pool as mesh_loader);
     # real nesting: MeshHeadingList is a DIRECT child of MedlineCitation
     bad = (b"<PubmedArticleSet><PubmedArticle><MedlineCitation Status=\"MEDLINE\">"
@@ -152,6 +152,67 @@ def test_mesh_ui_gate():
            b"Bad</DescriptorName></MeshHeading></MeshHeadingList>"
            b"</MedlineCitation></PubmedArticle></PubmedArticleSet>")
     _expect_value_error(lambda: list(mod.iter_citations(io.BytesIO(bad))), "malformed DescriptorName UI")
+
+
+def test_qualifier_parse_real_bytes():
+    # Item 13: qualifiers ride per heading as (qui, MajorTopicYN)
+    # tuples, pinned from the real fixture records. The verdict
+    # vocabulary itself (VERDICT) is pinned separately below.
+    got = _fixture_records(_loader())
+    by_pmid = {r["pmid"]: {d: q for d, q in r["mesh"]} for r in got}
+    assert by_pmid["43108838"]["D009157"] == (
+        ("Q000276", "N"), ("Q000235", "N"), ("Q000175", "N"))
+    assert by_pmid["2632002"]["D009157"] == (("Q000628", "Y"),)
+    assert by_pmid["31801833"]["D009157"] == (
+        ("Q000401", "N"), ("Q000628", "Y"))
+    assert by_pmid["31801833"]["D012121"] == (("Q000401", "Y"),)
+    # shape contract: every heading is a (dui, tuple) pair - qualifiers
+    # absent is the EMPTY tuple, never None, never absent
+    for r in got:
+        for dui, quals in r["mesh"]:
+            assert isinstance(quals, tuple)
+
+
+def test_qualifier_ui_gate():
+    # Same Q\d{6,9} pool as mesh_loader (the 2026 release's one
+    # 9-digit UI, Q000000981, is in that pool).
+    mod = _loader()
+    bad = (b"<PubmedArticleSet><PubmedArticle><MedlineCitation Status=\"MEDLINE\">"
+           b"<PMID>123</PMID><Article><ArticleTitle>T</ArticleTitle></Article>"
+           b"<MeshHeadingList><MeshHeading><DescriptorName UI=\"D009157\">"
+           b"MG</DescriptorName><QualifierName UI=\"X123\">bogus</QualifierName>"
+           b"</MeshHeading></MeshHeadingList>"
+           b"</MedlineCitation></PubmedArticle></PubmedArticleSet>")
+    _expect_value_error(lambda: list(mod.iter_citations(io.BytesIO(bad))),
+                        "malformed QualifierName UI")
+
+
+def test_majortopic_yn_gate():
+    # MajorTopicYN is Y|N, nothing else; anything else is a
+    # trusted-source abort (the verdict is never guessed).
+    mod = _loader()
+    bad = (b"<PubmedArticleSet><PubmedArticle><MedlineCitation Status=\"MEDLINE\">"
+           b"<PMID>123</PMID><Article><ArticleTitle>T</ArticleTitle></Article>"
+           b"<MeshHeadingList><MeshHeading><DescriptorName UI=\"D009157\">"
+           b"MG</DescriptorName><QualifierName UI=\"Q000628\" MajorTopicYN=\"maybe\">"
+           b"therapy</QualifierName></MeshHeading></MeshHeadingList>"
+           b"</MedlineCitation></PubmedArticle></PubmedArticleSet>")
+    _expect_value_error(lambda: list(mod.iter_citations(io.BytesIO(bad))),
+                        "malformed MajorTopicYN")
+
+
+def test_verdict_vocabulary():
+    # The depth-4 leaf value vocabulary (item 13 decision: MajorTopicYN
+    # encoded in the edge value). Deliberately NOT an indexing status:
+    # "major"/"minor" can never collide with the population-gate
+    # allowlist (medline_indexed/catalog_indexed/...), and a leaf value
+    # is never parsed as a status by anything downstream.
+    mod = _loader()
+    assert mod.VERDICT == {"Y": "major", "N": "minor"}
+    # both verdicts are live in the real fixture bytes
+    yns = {yn for r in _fixture_records(mod) for _d, quals in r["mesh"]
+           for _q, yn in quals}
+    assert yns == {"Y", "N"}, yns
 
 
 def test_malformed_pmid_aborts():

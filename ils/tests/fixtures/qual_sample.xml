@@ -1,0 +1,580 @@
+<?xml version="1.0"?>
+<!DOCTYPE QualifierRecordSet SYSTEM "https://www.nlm.nih.gov/databases/dtd/nlmqualifierrecordset_20260101.dtd">
+<QualifierRecordSet LanguageCode = "eng">
+<QualifierRecord>
+  <QualifierUI>Q000002</QualifierUI>
+  <QualifierName>
+   <String>abnormalities</String>
+  </QualifierName>
+  <LastUpdated>
+   <Year>2015</Year>
+   <Month>07</Month>
+   <Day>01</Day>
+  </LastUpdated>
+  <DateIntroduced>
+   <Year>1966</Year>
+   <Month>01</Month>
+   <Day>01</Day>
+  </DateIntroduced>
+  <Annotation>subhead only; congenital &amp; structural only: does not include abnormal function ( = /physiopathology or disease heading); includes "deformity", "malformation", "anomalous", includes agenesis, aplasia, atresia, ectopy, hypoplasia, etc.; includes more or less than the normal number of organs (as one ureter, six fingers); see MeSH scope note in Introduction; indexing policy: Manual 19.8.1; DF: /abnorm or /AB
+  </Annotation>
+  <HistoryNote>66; used with Category A 1966-74; A1-9 &amp; A13-15 1975-88; A1-9, A13-15 &amp; B2 1989; A1-10, A13-14, A16 &amp; B2 1990 forward
+  </HistoryNote>
+  <OnlineNote>search policy: Online Manual; use: main heading/AB or AB (SH) or SUBS APPLY AB
+  </OnlineNote>
+  <TreeNumberList>
+   <TreeNumber>Y02.030.010</TreeNumber>
+  </TreeNumberList>
+  <ConceptList>
+   <Concept PreferredConceptYN="Y">
+    <ConceptUI>M0030203</ConceptUI>
+    <ConceptName>
+     <String>abnormalities</String>
+    </ConceptName>
+    <ScopeNote>Used with organs for congenital defects producing changes in the morphology of the organ. It is used also for abnormalities in animals.
+    </ScopeNote>
+    <ConceptRelationList>
+     <ConceptRelation RelationName="NRW">
+     <Concept1UI>M0030203</Concept1UI>
+     <Concept2UI>M0030204</Concept2UI>
+     </ConceptRelation>
+     <ConceptRelation RelationName="NRW">
+     <Concept1UI>M0030203</Concept1UI>
+     <Concept2UI>M0030205</Concept2UI>
+     </ConceptRelation>
+     <ConceptRelation RelationName="NRW">
+     <Concept1UI>M0030203</Concept1UI>
+     <Concept2UI>M0030206</Concept2UI>
+     </ConceptRelation>
+     <ConceptRelation RelationName="NRW">
+     <Concept1UI>M0030203</Concept1UI>
+     <Concept2UI>M0030207</Concept2UI>
+     </ConceptRelation>
+     <ConceptRelation RelationName="NRW">
+     <Concept1UI>M0030203</Concept1UI>
+     <Concept2UI>M0030208</Concept2UI>
+     </ConceptRelation>
+     <ConceptRelation RelationName="NRW">
+     <Concept1UI>M0030203</Concept1UI>
+     <Concept2UI>M0030209</Concept2UI>
+     </ConceptRelation>
+     <ConceptRelation RelationName="NRW">
+     <Concept1UI>M0030203</Concept1UI>
+     <Concept2UI>M0030210</Concept2UI>
+     </ConceptRelation>
+     <ConceptRelation RelationName="NRW">
+     <Concept1UI>M0030203</Concept1UI>
+     <Concept2UI>M0030211</Concept2UI>
+     </ConceptRelation>
+    </ConceptRelationList>
+    <TermList>
+     <Term  ConceptPreferredTermYN="Y"  IsPermutedTermYN="N"  LexicalTag="NON"  RecordPreferredTermYN="Y">
+      <TermUI>T060543</TermUI>
+      <String>abnormalities</String>
+      <DateCreated>
+       <Year>1955</Year>
+       <Month>01</Month>
+       <Day>01</Day>
+      </DateCreated>
+      <Abbreviation>AB</Abbreviation>
+      <EntryVersion>ABNORM</EntryVersion>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="N"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T060544</TermUI>
+      <String>anomalies</String>
+      <DateCreated>
+       <Year>1955</Year>
+       <Month>01</Month>
+       <Day>01</Day>
+      </DateCreated>
+     </Term>
+    </TermList>
+   </Concept>
+   <Concept PreferredConceptYN="N">
+    <ConceptUI>M0030204</ConceptUI>
+    <ConceptName>
+     <String>agenesis</String>
+    </ConceptName>
+    <ConceptRelationList>
+     <ConceptRelation RelationName="NRW">
+     <Concept1UI>M0030203</Concept1UI>
+     <Concept2UI>M0030204</Concept2UI>
+     </ConceptRelation>
+    </ConceptRelationList>
+    <TermList>
+     <Term  ConceptPreferredTermYN="Y"  IsPermutedTermYN="N"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T060546</TermUI>
+      <String>agenesis</String>
+      <DateCreated>
+       <Year>1955</Year>
+       <Month>01</Month>
+       <Day>01</Day>
+      </DateCreated>
+     </Term>
+    </TermList>
+   </Concept>
+   <Concept PreferredConceptYN="N">
+    <ConceptUI>M0030205</ConceptUI>
+    <ConceptName>
+     <String>congenital defects</String>
+    </ConceptName>
+    <ConceptRelationList>
+     <ConceptRelation RelationName="NRW">
+     <Concept1UI>M0030203</Concept1UI>
+     <Concept2UI>M0030205</Concept2UI>
+     </ConceptRelation>
+    </ConceptRelationList>
+    <TermList>
+     <Term  ConceptPreferredTermYN="Y"  IsPermutedTermYN="N"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T060548</TermUI>
+      <String>congenital defects</String>
+      <DateCreated>
+       <Year>1955</Year>
+       <Month>01</Month>
+       <Day>01</Day>
+      </DateCreated>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="N"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T060547</TermUI>
+      <String>birth defects</String>
+      <DateCreated>
+       <Year>1955</Year>
+       <Month>01</Month>
+       <Day>01</Day>
+      </DateCreated>
+     </Term>
+    </TermList>
+   </Concept>
+   <Concept PreferredConceptYN="N">
+    <ConceptUI>M0030206</ConceptUI>
+    <ConceptName>
+     <String>deformities</String>
+    </ConceptName>
+    <ConceptRelationList>
+     <ConceptRelation RelationName="NRW">
+     <Concept1UI>M0030203</Concept1UI>
+     <Concept2UI>M0030206</Concept2UI>
+     </ConceptRelation>
+    </ConceptRelationList>
+    <TermList>
+     <Term  ConceptPreferredTermYN="Y"  IsPermutedTermYN="N"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T060549</TermUI>
+      <String>deformities</String>
+      <DateCreated>
+       <Year>1955</Year>
+       <Month>01</Month>
+       <Day>01</Day>
+      </DateCreated>
+     </Term>
+    </TermList>
+   </Concept>
+   <Concept PreferredConceptYN="N">
+    <ConceptUI>M0030207</ConceptUI>
+    <ConceptName>
+     <String>defects</String>
+    </ConceptName>
+    <ConceptRelationList>
+     <ConceptRelation RelationName="NRW">
+     <Concept1UI>M0030203</Concept1UI>
+     <Concept2UI>M0030207</Concept2UI>
+     </ConceptRelation>
+    </ConceptRelationList>
+    <TermList>
+     <Term  ConceptPreferredTermYN="Y"  IsPermutedTermYN="N"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T060550</TermUI>
+      <String>defects</String>
+      <DateCreated>
+       <Year>1955</Year>
+       <Month>01</Month>
+       <Day>01</Day>
+      </DateCreated>
+     </Term>
+    </TermList>
+   </Concept>
+   <Concept PreferredConceptYN="N">
+    <ConceptUI>M0030208</ConceptUI>
+    <ConceptName>
+     <String>malformations</String>
+    </ConceptName>
+    <ConceptRelationList>
+     <ConceptRelation RelationName="NRW">
+     <Concept1UI>M0030203</Concept1UI>
+     <Concept2UI>M0030208</Concept2UI>
+     </ConceptRelation>
+    </ConceptRelationList>
+    <TermList>
+     <Term  ConceptPreferredTermYN="Y"  IsPermutedTermYN="N"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T060551</TermUI>
+      <String>malformations</String>
+      <DateCreated>
+       <Year>1955</Year>
+       <Month>01</Month>
+       <Day>01</Day>
+      </DateCreated>
+     </Term>
+    </TermList>
+   </Concept>
+   <Concept PreferredConceptYN="N">
+    <ConceptUI>M0030209</ConceptUI>
+    <ConceptName>
+     <String>aplasia</String>
+    </ConceptName>
+    <ConceptRelationList>
+     <ConceptRelation RelationName="NRW">
+     <Concept1UI>M0030203</Concept1UI>
+     <Concept2UI>M0030209</Concept2UI>
+     </ConceptRelation>
+    </ConceptRelationList>
+    <TermList>
+     <Term  ConceptPreferredTermYN="Y"  IsPermutedTermYN="N"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T060552</TermUI>
+      <String>aplasia</String>
+      <DateCreated>
+       <Year>1955</Year>
+       <Month>01</Month>
+       <Day>01</Day>
+      </DateCreated>
+     </Term>
+    </TermList>
+   </Concept>
+   <Concept PreferredConceptYN="N">
+    <ConceptUI>M0030210</ConceptUI>
+    <ConceptName>
+     <String>atresia</String>
+    </ConceptName>
+    <ConceptRelationList>
+     <ConceptRelation RelationName="NRW">
+     <Concept1UI>M0030203</Concept1UI>
+     <Concept2UI>M0030210</Concept2UI>
+     </ConceptRelation>
+    </ConceptRelationList>
+    <TermList>
+     <Term  ConceptPreferredTermYN="Y"  IsPermutedTermYN="N"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T060553</TermUI>
+      <String>atresia</String>
+      <DateCreated>
+       <Year>1955</Year>
+       <Month>01</Month>
+       <Day>01</Day>
+      </DateCreated>
+     </Term>
+    </TermList>
+   </Concept>
+   <Concept PreferredConceptYN="N">
+    <ConceptUI>M0030211</ConceptUI>
+    <ConceptName>
+     <String>hypoplasia</String>
+    </ConceptName>
+    <ConceptRelationList>
+     <ConceptRelation RelationName="NRW">
+     <Concept1UI>M0030203</Concept1UI>
+     <Concept2UI>M0030211</Concept2UI>
+     </ConceptRelation>
+    </ConceptRelationList>
+    <TermList>
+     <Term  ConceptPreferredTermYN="Y"  IsPermutedTermYN="N"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T060554</TermUI>
+      <String>hypoplasia</String>
+      <DateCreated>
+       <Year>1955</Year>
+       <Month>01</Month>
+       <Day>01</Day>
+      </DateCreated>
+     </Term>
+    </TermList>
+   </Concept>
+  </ConceptList>
+ </QualifierRecord>
+<QualifierRecord>
+  <QualifierUI>Q000008</QualifierUI>
+  <QualifierName>
+   <String>administration &amp; dosage</String>
+  </QualifierName>
+  <LastUpdated>
+   <Year>2017</Year>
+   <Month>04</Month>
+   <Day>11</Day>
+  </LastUpdated>
+  <DateIntroduced>
+   <Year>1966</Year>
+   <Month>01</Month>
+   <Day>01</Day>
+  </DateIntroduced>
+  <Annotation>subheading only; for routes of administration, timing, amounts of doses; not for "dosage" in Romance languages ( =  /analysis)
+  </Annotation>
+  <HistoryNote>66; used with Category D 1966-90 forward
+  </HistoryNote>
+  <OnlineNote>search policy: Online Manual; use: main heading/AD or AD (SH) or SUBS APPLY AD
+  </OnlineNote>
+  <TreeNumberList>
+   <TreeNumber>Y07.010</TreeNumber>
+   <TreeNumber>Y10.010</TreeNumber>
+  </TreeNumberList>
+  <ConceptList>
+   <Concept PreferredConceptYN="Y">
+    <ConceptUI>M0030212</ConceptUI>
+    <ConceptName>
+     <String>administration &amp; dosage</String>
+    </ConceptName>
+    <ScopeNote>Used with drugs for dosage forms, routes of administration, frequency and duration of administration, quantity of medication, and the effects of these factors.
+    </ScopeNote>
+    <TermList>
+     <Term  ConceptPreferredTermYN="Y"  IsPermutedTermYN="N"  LexicalTag="NON"  RecordPreferredTermYN="Y">
+      <TermUI>T060555</TermUI>
+      <String>administration &amp; dosage</String>
+      <DateCreated>
+       <Year>1955</Year>
+       <Month>01</Month>
+       <Day>01</Day>
+      </DateCreated>
+      <Abbreviation>AD</Abbreviation>
+      <EntryVersion>ADMIN</EntryVersion>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="N"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T000912278</TermUI>
+      <String>administration and dosage</String>
+      <DateCreated>
+       <Year>2016</Year>
+       <Month>11</Month>
+       <Day>29</Day>
+      </DateCreated>
+     </Term>
+    </TermList>
+   </Concept>
+  </ConceptList>
+ </QualifierRecord>
+<QualifierRecord>
+  <QualifierUI>Q000000981</QualifierUI>
+  <QualifierName>
+   <String>diagnostic imaging</String>
+  </QualifierName>
+  <LastUpdated>
+   <Year>2017</Year>
+   <Month>01</Month>
+   <Day>01</Day>
+  </LastUpdated>
+  <DateIntroduced>
+   <Year>2017</Year>
+   <Month>01</Month>
+   <Day>01</Day>
+  </DateIntroduced>
+  <Annotation>subheading only; coordinate with specific  imaging technique if pertinent
+  </Annotation>
+  <HistoryNote>2017(1967)
+  </HistoryNote>
+  <TreeNumberList>
+   <TreeNumber>Y04.010</TreeNumber>
+  </TreeNumberList>
+  <ConceptList>
+   <Concept PreferredConceptYN="Y">
+    <ConceptUI>M000614856</ConceptUI>
+    <ConceptName>
+     <String>diagnostic imaging</String>
+    </ConceptName>
+    <ScopeNote>Used for the visualization of an anatomical structure or for the diagnosis of disease.  Commonly used imaging techniques include radiography, radionuclide imaging, thermography, tomography, and ultrasonography
+    </ScopeNote>
+    <ConceptRelationList>
+     <ConceptRelation RelationName="NRW">
+     <Concept1UI>M000614856</Concept1UI>
+     <Concept2UI>M0030733</Concept2UI>
+     </ConceptRelation>
+     <ConceptRelation RelationName="NRW">
+     <Concept1UI>M000614856</Concept1UI>
+     <Concept2UI>M0030734</Concept2UI>
+     </ConceptRelation>
+     <ConceptRelation RelationName="NRW">
+     <Concept1UI>M000614856</Concept1UI>
+     <Concept2UI>M0030903</Concept2UI>
+     </ConceptRelation>
+     <ConceptRelation RelationName="NRW">
+     <Concept1UI>M000614856</Concept1UI>
+     <Concept2UI>M0030904</Concept2UI>
+     </ConceptRelation>
+    </ConceptRelationList>
+    <TermList>
+     <Term  ConceptPreferredTermYN="Y"  IsPermutedTermYN="N"  LexicalTag="NON"  RecordPreferredTermYN="Y">
+      <TermUI>T000895609</TermUI>
+      <String>diagnostic imaging</String>
+      <DateCreated>
+       <Year>2016</Year>
+       <Month>02</Month>
+       <Day>19</Day>
+      </DateCreated>
+      <Abbreviation>DG</Abbreviation>
+      <EntryVersion>DIAG IMAGE</EntryVersion>
+     </Term>
+    </TermList>
+   </Concept>
+   <Concept PreferredConceptYN="N">
+    <ConceptUI>M0030733</ConceptUI>
+    <ConceptName>
+     <String>radiography</String>
+    </ConceptName>
+    <ScopeNote>Used with organs, regions, and diseases for x-ray examinations.
+    </ScopeNote>
+    <ConceptRelationList>
+     <ConceptRelation RelationName="NRW">
+     <Concept1UI>M000614856</Concept1UI>
+     <Concept2UI>M0030733</Concept2UI>
+     </ConceptRelation>
+    </ConceptRelationList>
+    <TermList>
+     <Term  ConceptPreferredTermYN="Y"  IsPermutedTermYN="N"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T061158</TermUI>
+      <String>radiography</String>
+      <DateCreated>
+       <Year>1955</Year>
+       <Month>01</Month>
+       <Day>01</Day>
+      </DateCreated>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="N"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T061159</TermUI>
+      <String>roentgenography</String>
+      <DateCreated>
+       <Year>1955</Year>
+       <Month>01</Month>
+       <Day>01</Day>
+      </DateCreated>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="N"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T061160</TermUI>
+      <String>X-ray</String>
+      <DateCreated>
+       <Year>1955</Year>
+       <Month>01</Month>
+       <Day>01</Day>
+      </DateCreated>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="N"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T061161</TermUI>
+      <String>X-ray diagnosis</String>
+      <DateCreated>
+       <Year>1955</Year>
+       <Month>01</Month>
+       <Day>01</Day>
+      </DateCreated>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="N"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T061162</TermUI>
+      <String>X-ray image</String>
+      <DateCreated>
+       <Year>1955</Year>
+       <Month>01</Month>
+       <Day>01</Day>
+      </DateCreated>
+     </Term>
+    </TermList>
+   </Concept>
+   <Concept PreferredConceptYN="N">
+    <ConceptUI>M0030734</ConceptUI>
+    <ConceptName>
+     <String>radionuclide imaging</String>
+    </ConceptName>
+    <ScopeNote>Used for radionuclide imaging of any anatomical structure, or for the diagnosis of disease.
+    </ScopeNote>
+    <ConceptRelationList>
+     <ConceptRelation RelationName="NRW">
+     <Concept1UI>M000614856</Concept1UI>
+     <Concept2UI>M0030734</Concept2UI>
+     </ConceptRelation>
+    </ConceptRelationList>
+    <TermList>
+     <Term  ConceptPreferredTermYN="Y"  IsPermutedTermYN="N"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T061163</TermUI>
+      <String>radionuclide imaging</String>
+      <DateCreated>
+       <Year>1955</Year>
+       <Month>01</Month>
+       <Day>01</Day>
+      </DateCreated>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="N"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T061164</TermUI>
+      <String>radioisotope scanning</String>
+      <DateCreated>
+       <Year>1955</Year>
+       <Month>01</Month>
+       <Day>01</Day>
+      </DateCreated>
+     </Term>
+    </TermList>
+   </Concept>
+   <Concept PreferredConceptYN="N">
+    <ConceptUI>M0030903</ConceptUI>
+    <ConceptName>
+     <String>ultrasonography</String>
+    </ConceptName>
+    <ScopeNote>Used with organs and regions for ultrasonic imaging and with diseases for ultrasonic diagnosis. Does not include ultrasonic therapy.
+    </ScopeNote>
+    <ConceptRelationList>
+     <ConceptRelation RelationName="NRW">
+     <Concept1UI>M000614856</Concept1UI>
+     <Concept2UI>M0030903</Concept2UI>
+     </ConceptRelation>
+    </ConceptRelationList>
+    <TermList>
+     <Term  ConceptPreferredTermYN="Y"  IsPermutedTermYN="N"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T061375</TermUI>
+      <String>ultrasonography</String>
+      <DateCreated>
+       <Year>1955</Year>
+       <Month>01</Month>
+       <Day>01</Day>
+      </DateCreated>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="N"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T061376</TermUI>
+      <String>echography</String>
+      <DateCreated>
+       <Year>1955</Year>
+       <Month>01</Month>
+       <Day>01</Day>
+      </DateCreated>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="N"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T061377</TermUI>
+      <String>ultrasonic diagnosis</String>
+      <DateCreated>
+       <Year>1955</Year>
+       <Month>01</Month>
+       <Day>01</Day>
+      </DateCreated>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="N"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T061378</TermUI>
+      <String>echotomography</String>
+      <DateCreated>
+       <Year>1955</Year>
+       <Month>01</Month>
+       <Day>01</Day>
+      </DateCreated>
+     </Term>
+    </TermList>
+   </Concept>
+   <Concept PreferredConceptYN="N">
+    <ConceptUI>M0030904</ConceptUI>
+    <ConceptName>
+     <String>ultrasound</String>
+    </ConceptName>
+    <ConceptRelationList>
+     <ConceptRelation RelationName="NRW">
+     <Concept1UI>M000614856</Concept1UI>
+     <Concept2UI>M0030904</Concept2UI>
+     </ConceptRelation>
+    </ConceptRelationList>
+    <TermList>
+     <Term  ConceptPreferredTermYN="Y"  IsPermutedTermYN="N"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T061379</TermUI>
+      <String>ultrasound</String>
+      <DateCreated>
+       <Year>1955</Year>
+       <Month>01</Month>
+       <Day>01</Day>
+      </DateCreated>
+     </Term>
+    </TermList>
+   </Concept>
+  </ConceptList>
+ </QualifierRecord>
+</QualifierRecordSet>

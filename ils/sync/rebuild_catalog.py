@@ -4,12 +4,14 @@
 Batch twin of ils/sync/rebuild.py (same epoch-pause protocol, same
 fail-stopped posture) for the catalog projections of the
 citation/mesh_edge projection slice: the `citation` space (one tuple per
-^entity("work", id)) and the `mesh_edge` space (one tuple per
-^meshEdge(node, dui, ver) leaf). Tuple shapes are owned here together
-with daemon.py and ils/tarantool/schema.lua (capacity-model annex):
+^entity("work", id)) and the `mesh_edge` space (one tuple pair per
+^meshEdge(node, dui, ver) branch: a descriptor row per bare edge plus
+a qualifier row per depth-4 leaf, item 13). Tuple shapes are owned
+here together with daemon.py and ils/tarantool/schema.lua
+(capacity-model annex):
 
   citation  (work_id, title, year, indexing_status, abs_ptr)  PK work_id
-  mesh_edge (work_id, dui, version, status, link_id)  PK all five
+  mesh_edge (work_id, dui, version, qual, status, verdict, link_id)  PK all seven
 
 The serving slice (item 9) adds three spaces owned by the same
 protocol, shapes owned together with ils/opac/serve.py and the
@@ -26,7 +28,7 @@ MARC load, per the runbook).
 
 abs_ptr is "" until the abstracts slice (abstracts are never in memtx at
 full scale - capacity model). link_id is "" until the linking-records
-slice reifies edge provenance; the five-field PK is already the
+slice reifies edge provenance; the seven-field PK is already the
 multi-source shape, so that slice needs no format change here.
 
 Why a SEPARATE script from rebuild.py: the mesh_desc identity drill
@@ -171,9 +173,13 @@ def rebuild_citations(flush):
 
 
 def rebuild_mesh_edges(flush):
-    """One mesh_edge tuple per ^meshEdge(node, dui, ver) leaf, the
-    three-level $ORDER walk: (node, dui, ver, value, "")."""
+    """One mesh_edge tuple pair per ^meshEdge node/dui/ver branch: the
+    four-level $ORDER walk emits a 7-field descriptor row (qual="")
+    per bare edge plus a 7-field qualifier row per depth-4 leaf, its
+    status an ECHO of the parent bare edge and its verdict the leaf
+    value (item-13 shape; daemon._project_mesh_edge contract)."""
     scanned = 0
+    orphans = 0
     node = ""
     while True:
         try:
@@ -197,9 +203,31 @@ def rebuild_mesh_edges(flush):
                     break
                 v = yottadb.get(MESHEDGE_GLOBAL, (n, d, ver))
                 status = v.decode("utf-8") if v is not None else ""
-                flush.add((n, d, ver.decode("utf-8"), status, ""))
+                flush.add((n, d, ver.decode("utf-8"), "", status, "", ""))
                 scanned += 1
+                qui = ""
+                while True:
+                    try:
+                        qui = yottadb.subscript_next(
+                            MESHEDGE_GLOBAL, (n, d, ver, qui))
+                    except yottadb.YDBNodeEnd:
+                        break
+                    qv = yottadb.get(MESHEDGE_GLOBAL, (n, d, ver, qui))
+                    verdict = qv.decode("utf-8") if qv is not None else ""
+                    if status == "":
+                        # orphan leaf: no parent bare-edge value in
+                        # scope; count + skip, never invent a status
+                        orphans += 1
+                        continue
+                    flush.add((n, d, ver.decode("utf-8"),
+                               qui.decode("utf-8"), status, verdict, ""))
+                    scanned += 1
     flush.flush()
+    if orphans:
+        sys.stderr.write(
+            "WARNING: %d orphan qualifier leaves skipped (no parent "
+            "bare edge; loader construction forbids this, investigate "
+            "if seen)\n" % orphans)
     return scanned
 
 

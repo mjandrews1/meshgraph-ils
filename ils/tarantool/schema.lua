@@ -106,11 +106,15 @@ s2:create_index('status', {
 })
 log.info('schema: citation space ready (work_id PK; status tree; canonical projection-slice shape)')
 
--- Canonical mesh_edge tuple: (work_id, dui, version, status, link_id),
--- PK all five (capacity-model annex: the multi-source shape - two
--- records asserting the same (work,dui,version) with different status
--- or link_id coexist); TREE (dui, version) is the facet query path.
--- link_id is "" until the linking-records slice reifies edge
+-- Canonical mesh_edge tuple: (work_id, dui, version, qual, status,
+-- verdict, link_id), PK all seven (capacity-model annex: the
+-- multi-source shape - two records asserting the same
+-- (work,dui,version) with different status or link_id coexist);
+-- TREE (dui, version) is the facet query path. Item-13 shape: qual ""
+-- marks a descriptor row (verdict ""), a QUI marks a qualifier row
+-- whose status is an ECHO of the parent bare edge and whose verdict is
+-- the ^meshEdge depth-4 leaf value (daemon._project_mesh_edge
+-- contract). link_id is "" until the linking-records slice reifies edge
 -- provenance. memtx at pilot per the model; the full-scale switch to
 -- vinyl is the model's recorded decision (a flat memtx mesh_edge does
 -- not fit RAM at 40M-citation scale) and happens with this same
@@ -118,9 +122,10 @@ log.info('schema: citation space ready (work_id PK; status tree; canonical proje
 local s3 = box.space.mesh_edge
 if s3 then
   local fmt = s3:format()
-  if 5 ~= #fmt or 'work_id' ~= fmt[1].name or 'dui' ~= fmt[2].name
-      or 'version' ~= fmt[3].name or 'status' ~= fmt[4].name
-      or 'link_id' ~= fmt[5].name then
+  if 7 ~= #fmt or 'work_id' ~= fmt[1].name or 'dui' ~= fmt[2].name
+      or 'version' ~= fmt[3].name or 'qual' ~= fmt[4].name
+      or 'status' ~= fmt[5].name or 'verdict' ~= fmt[6].name
+      or 'link_id' ~= fmt[7].name then
     s3:drop()
     s3 = nil
     log.warn('schema: dropped foreign-format mesh_edge (disposable '
@@ -134,14 +139,17 @@ s3 = s3 or box.schema.space.create('mesh_edge', {
     { name = 'work_id', type = 'string' },
     { name = 'dui',     type = 'string' },
     { name = 'version', type = 'string' },
+    { name = 'qual',    type = 'string' },
     { name = 'status',  type = 'string' },
+    { name = 'verdict', type = 'string' },
     { name = 'link_id', type = 'string' },
   },
 })
 s3:create_index('primary', {
   type = 'tree',
   parts = { { 1, 'string' }, { 2, 'string' }, { 3, 'string' },
-            { 4, 'string' }, { 5, 'string' } },
+            { 4, 'string' }, { 5, 'string' }, { 6, 'string' },
+            { 7, 'string' } },
   if_not_exists = true,
 })
 s3:create_index('dui_version', {
@@ -150,7 +158,7 @@ s3:create_index('dui_version', {
   if_not_exists = true,
   unique = false,
 })
-log.info('schema: mesh_edge space ready (5-field PK; dui+version tree; memtx at pilot, vinyl at full scale per the capacity model)')
+log.info('schema: mesh_edge space ready (7-field PK, qual/verdict item-13; dui+version tree; memtx at pilot, vinyl at full scale per the capacity model)')
 
 -- Serving-slice spaces (the serial space was assigned to the serving
 -- slice by the daemon design; shapes owned together with
