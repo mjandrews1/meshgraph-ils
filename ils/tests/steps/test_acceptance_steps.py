@@ -510,8 +510,10 @@ def engine_evidence_resolves(engine_ctx, ydb):
     # CAN carry two identities in global state and the join resolved
     # colliding forms file-order-dependently (issn_map first-writer vs
     # persistent ^issn last-writer; 156 joins are not recoverable from
-    # today's globals). The resolution-policy rework belongs to the
-    # linking slice. The honest never-split property, provable from
+    # today's globals). The resolution policy LANDED at the linking
+    # slice (Dec 2 2026): direct key > redirect, globals-only - the
+    # re-derivation assert below is the strengthening that policy
+    # made possible. The honest never-split property, provable from
     # the join decisions themselves: ONE EVIDENCE FORM NEVER PRODUCED
     # TWO JOIN DECISIONS - all works sharing an issn_linking form
     # joined to the same serial, and all linking-less works sharing a
@@ -533,6 +535,56 @@ def engine_evidence_resolves(engine_ctx, ydb):
     assert not conflicts, (
         f"{len(conflicts)} ISSN evidence forms joined citations to two "
         f"different serials (the join split them): {conflicts[:5]!r}"
+    )
+
+
+_ISSN_RE = re.compile(r"^\d{4}-?\d{3}[\dX]$")  # the loader's norm shape
+
+
+def _resolve_policy(ydb, form):
+    """THE ISSN-form resolution policy (linking slice, Dec 2 2026):
+    direct serial-key existence first, then the ^issn redirect -
+    the same priority marc_loader.resolve_issn_form applies and the
+    OPAC serial route serves. Norm first (PubMed raw_issn evidence
+    can be non-canonical)."""
+    v = (form or "").strip().upper()
+    if not v or not _ISSN_RE.match(v):
+        return None
+    if _get(ydb, "^entity", ("serial", v)) is not None:
+        return v
+    return _get(ydb, "^issn", (v,))
+
+
+@then("every joined citation's serial is re-derivable from the persistent globals")
+def engine_join_reproducible(engine_ctx, ydb):
+    # The linking-slice strengthening (Dec 2 2026): the join pass reads
+    # the persistent globals alone under ONE policy, so every stored
+    # serial attribute must re-derive from today's globals - direct
+    # serial key first, then the ^issn redirect. The file-order
+    # dependence of the first join (1,252 direct-first-only / 1,565
+    # join-order-only / 156 unrecoverable classes over 21,019 joined
+    # works, ils/tools/diag_join_split.py) is closed by this assert.
+    # Full corpus, never a sample.
+    mismatches = []
+    for wid, serial in engine_ctx["joined"].items():
+        linking = _get(ydb, "^entity", ("work", wid, "issn_linking"))
+        raw = _get(ydb, "^entity", ("work", wid, "raw_issn"))
+        key = None
+        if linking:
+            key = _resolve_policy(ydb, linking)
+        if key is None and raw:
+            for form in raw.split(","):
+                key = _resolve_policy(ydb, form)
+                if key is not None:
+                    break
+        if key != serial:
+            mismatches.append((wid, serial, key))
+            if len(mismatches) >= 5:
+                break
+    assert not mismatches, (
+        f"{len(mismatches)} joined citations whose stored serial is "
+        f"not re-derivable from the globals under the policy (direct "
+        f"key > redirect): {mismatches!r}"
     )
 
 

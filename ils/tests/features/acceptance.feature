@@ -45,6 +45,7 @@ Feature: Phase 2 acceptance criteria
     When a joined PubMed citation is resolved through the redirect map
     Then every ISSN evidence form of the citation resolves to the one serial key
     And every joined citation names a loaded serial
+    And every joined citation's serial is re-derivable from the persistent globals
     And the successor title is loaded in succession order
 
   Scenario: Engine: as-of MeSH version query is historically correct

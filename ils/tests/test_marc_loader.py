@@ -244,22 +244,28 @@ def test_record_node_value_and_cross_source_guard():
 
 
 def test_succession_counterpart_resolution_pure():
+    # Policy-shape rework (linking slice, Dec 2 2026): the $x leg reads
+    # the engine through resolve_issn_form (direct key > redirect,
+    # globals-only), so the pure in-memory issn_map is gone; the same
+    # facts live in the fake engine as they do in the real globals.
     mod = _loader()
-    issn_map = {"0149-9114": "0149-9114", "0543-7369": "serline:0221331"}
+    ydb = FakeYDB()
     lccn_map = {"2015243375": "serline:100968281"}
-    # $x resolves first
-    assert mod.resolve_counterpart("0149-9114", None, issn_map, lccn_map) == "0149-9114"
-    # $x via a redirect (not the key form itself)
-    assert mod.resolve_counterpart("0543-7369", None, issn_map, lccn_map) == \
+    # $x resolves direct-key (the policy): the form IS a serial key
+    ydb.set("^entity", ("serial", "0149-9114"), "Annals of internal medicine")
+    assert mod.resolve_counterpart("0149-9114", None, lccn_map, ydb) == "0149-9114"
+    # $x via a redirect (not the key form itself; a LOCAL key target)
+    ydb.set("^issn", ("0543-7369",), "serline:0221331")
+    assert mod.resolve_counterpart("0543-7369", None, lccn_map, ydb) == \
         "serline:0221331"
-    # no $x: DLC $w resolves by LCCN
-    assert mod.resolve_counterpart(None, "(DLC)   2015243375", issn_map, lccn_map) == \
+    # no $x: DLC $w resolves by LCCN (the run-scoped leg)
+    assert mod.resolve_counterpart(None, "(DLC)   2015243375", lccn_map, ydb) == \
         "serline:100968281"
     # OCoLC $w is NOT resolvable here; neither is title-only
-    assert mod.resolve_counterpart(None, "(OCoLC)921387401", issn_map, lccn_map) is None
-    assert mod.resolve_counterpart(None, None, issn_map, lccn_map) is None
+    assert mod.resolve_counterpart(None, "(OCoLC)921387401", lccn_map, ydb) is None
+    assert mod.resolve_counterpart(None, None, lccn_map, ydb) is None
     # unshaped $x never resolves
-    assert mod.resolve_counterpart("(OCoLC)1755021", None, issn_map, lccn_map) is None
+    assert mod.resolve_counterpart("(OCoLC)1755021", None, lccn_map, ydb) is None
 
 
 def test_norm_helpers_real_bytes():
@@ -449,3 +455,167 @@ def test_idxdel_and_ownership_skip_reasons():
                   ("999", " ", " ", [("a", "WDN")]),
                   leader="01072dam a22003373i 4500")
     assert _stream(mod, xml2, "serline") == [("skip", "ownership", "1000001")]
+
+
+# ---------------------------------------------------- linking-slice policy
+#
+# Item 11 (Dec 2 2026, Mark's confirmed decision): every ISSN form
+# resolves DIRECT SERIAL-KEY EXISTENCE FIRST, then the ^issn redirect,
+# against the persistent globals alone (never a run's in-memory maps).
+# The policy helper (marc_loader.resolve_issn_form) is pinned here
+# with a minimal in-memory engine, so the join, the succession
+# counterpart resolution, and the OPAC serial route all read ONE
+# priority and can never disagree. Live shape comments cite the Dec 1
+# diagnostic (diag_join_split.py) and its baseline: 3,884 colliding
+# forms, mismatch classes 1,252/1,565/156 over 21,019 joined works.
+
+
+class FakeYDB:
+    """Minimal engine for the policy tests: get/set/subscript_next
+    over {(name, subs): bytes}; node-end signals via the canonical
+    message form (the loader's _walk_level accepts class-or-message).
+    Values are stored as bytes exactly like the binding, so the
+    churn gate (_needs_write) behaves as it does live."""
+
+    def set(self, name, subs, value):
+        self.nodes[(name, tuple(subs))] = value.encode("utf-8")
+
+    def get(self, name, subs):
+        return self.nodes.get((name, tuple(subs)))
+
+    def subscript_next(self, name, subs):
+        # YDB $ORDER semantics (the Dec 1 FakeYDB lesson): a subscript
+        # level EXISTS if ANY descendant node exists, so any node whose
+        # tuple extends the level contributes its level+1 subscript.
+        cur = subs[-1]
+        level = tuple(subs[:-1])
+        depth = len(level)
+        nxt = None
+        for (n, s) in self.nodes:
+            if n != name or len(s) <= depth \
+                    or tuple(s[:depth]) != level:
+                continue
+            cand = s[depth]
+            if cand <= cur:
+                continue
+            if nxt is None or cand < nxt:
+                nxt = cand
+        if nxt is None:
+            raise Exception("%YDB-E-NODEEND")  # noqa: TRY003 - fake
+        return nxt.encode("utf-8")
+
+    nodes = {}
+
+    def __init__(self):
+        self.nodes = {}
+
+
+def test_resolve_issn_form_policy_direct_key_beats_redirect():
+    mod = _loader()
+    ydb = FakeYDB()
+    # The live 0032-5821 shape: predecessor keyed by the colliding
+    # form, successor carrying it as an 022 variant (redirect).
+    ydb.set("^entity", ("serial", "0032-5821"), "Le Poumon et le coeur.")
+    ydb.set("^issn", ("0032-5821",), "0761-8417")
+    assert mod.resolve_issn_form(ydb, "0032-5821") == "0032-5821"
+    # redirect-only form follows the redirect
+    ydb.set("^issn", ("0275-2700",), "0022-8621")
+    assert mod.resolve_issn_form(ydb, "0275-2700") == "0022-8621"
+    # normalization happens inside the policy helper
+    assert mod.resolve_issn_form(ydb, " 0032-5821 ") == "0032-5821"
+    # non-ISSN-shaped and unknown forms resolve nothing
+    assert mod.resolve_issn_form(ydb, "1") is None
+    assert mod.resolve_issn_form(ydb, "0000-0000") is None
+
+
+def test_join_colliding_form_resolves_to_the_direct_key():
+    mod = _loader()
+    ydb = FakeYDB()
+    ydb.set("^entity", ("serial", "0032-5821"), "Le Poumon et le coeur.")
+    ydb.set("^entity", ("serial", "0761-8417"), "Successor title")
+    ydb.set("^issn", ("0032-5821",), "0761-8417")
+    ydb.set("^entity", ("work", "PMID_1", "issn_linking"), "0032-5821")
+    joined, unjoinable, writes, skips = mod.join_citations(ydb)
+    assert (joined, unjoinable, writes, skips) == (1, 0, 1, 0)
+    assert ydb.get("^entity", ("work", "PMID_1", "serial")) == b"0032-5821"
+    # the join is reproducible from globals alone: a second pass is a
+    # pure no-op (the churn gate skips the unchanged value)
+    joined2, unjoinable2, writes2, skips2 = mod.join_citations(ydb)
+    assert (joined2, unjoinable2, writes2, skips2) == (1, 0, 0, 1)
+
+
+def test_join_redirect_only_form_and_raw_fallback():
+    mod = _loader()
+    ydb = FakeYDB()
+    ydb.set("^entity", ("serial", "0022-8621"), "Journal title")
+    ydb.set("^issn", ("0275-2700",), "0022-8621")
+    # linking preferred when it resolves
+    ydb.set("^issn", ("1744-9979",), "1091-6660")
+    ydb.set("^entity", ("serial", "1091-6660"), "Apheresis")
+    ydb.set("^entity", ("work", "PMID_2", "issn_linking"), "1744-9979")
+    ydb.set("^entity", ("work", "PMID_2", "raw_issn"), "0275-2700")
+    # no linking: raw forms tried in stored order (dirty values skipped)
+    ydb.set("^entity", ("work", "PMID_3", "raw_issn"), "not-issn,0275-2700")
+    joined, unjoinable, writes, skips = mod.join_citations(ydb)
+    assert (joined, unjoinable, writes, skips) == (2, 0, 2, 0)
+    assert ydb.get("^entity", ("work", "PMID_2", "serial")) == b"1091-6660"
+    assert ydb.get("^entity", ("work", "PMID_3", "serial")) == b"0022-8621"
+
+
+def test_join_unjoinable_counted_never_guessed():
+    mod = _loader()
+    ydb = FakeYDB()
+    ydb.set("^entity", ("work", "PMID_4", "issn_linking"), "0000-0000")
+    ydb.set("^entity", ("work", "PMID_5", "raw_issn"), "1111-2222")
+    joined, unjoinable, writes, skips = mod.join_citations(ydb)
+    assert (joined, unjoinable, writes, skips) == (0, 2, 0, 0)
+    assert ydb.get("^entity", ("work", "PMID_4", "serial")) is None
+
+
+def test_join_churn_gate_rewrites_changed_values_only():
+    mod = _loader()
+    ydb = FakeYDB()
+    ydb.set("^entity", ("serial", "0032-5821"), "Predecessor")
+    ydb.set("^issn", ("0275-2700",), "0032-5821")
+    # a stale join value from the file-order era: the policy re-run
+    # must REWRITE it (this is the ~1,408-work live flip)
+    ydb.set("^entity", ("work", "PMID_6", "issn_linking"), "0275-2700")
+    ydb.set("^entity", ("work", "PMID_6", "serial"), "0761-8417")
+    joined, unjoinable, writes, skips = mod.join_citations(ydb)
+    assert (joined, unjoinable, writes, skips) == (1, 0, 1, 0)
+    assert ydb.get("^entity", ("work", "PMID_6", "serial")) == b"0032-5821"
+
+
+def test_counterpart_policy_direct_key_then_lccn_leg():
+    mod = _loader()
+    ydb = FakeYDB()
+    ydb.set("^entity", ("serial", "0165-5728"), "Journal of neuroimmunology")
+    ydb.set("^issn", ("0165-5728",), "0169-5088")
+    # $x colliding form: the policy resolves the DIRECT key, not the
+    # redirect (the old first-writer order could go either way)
+    assert mod.resolve_counterpart("0165-5728", "", {}, ydb) == "0165-5728"
+    # $x redirect-only form follows the redirect
+    ydb.set("^entity", ("serial", "0169-5088"), "Successor")
+    assert mod.resolve_counterpart("0169-5088", "", {}, ydb) == "0169-5088"
+    # $x unresolvable -> the run-scoped DLC-LCCN leg answers
+    lccn_map = {"2015243375": "0022-3050"}
+    assert mod.resolve_counterpart(
+        "0000-0000", "(DLC)   2015243375", lccn_map, ydb) == "0022-3050"
+    # without an engine the $x leg resolves nothing (pure call)
+    assert mod.resolve_counterpart("0165-5728", "", {}, None) is None
+
+
+def test_resolve_successions_writes_policy_edges():
+    mod = _loader()
+    ydb = FakeYDB()
+    ydb.set("^entity", ("serial", "0032-5821"), "Le Poumon et le coeur.")
+    ydb.set("^entity", ("serial", "0761-8417"), "Successor")
+    ydb.set("^issn", ("0032-5821",), "0761-8417")
+    # a successor's 780 names the predecessor by its colliding ISSN:
+    # the succession edge must point at the DIRECT key (the policy),
+    # never at the redirect target the same form carries
+    cand = [("0761-8417", "780", "0032-5821", "", "Le Poumon et le coeur.")]
+    resolved, unresolved, writes, skips = mod.resolve_successions(
+        cand, {}, ydb)
+    assert (resolved, unresolved, writes, skips) == (1, 0, 1, 0)
+    assert ydb.get("^suc", ("0761-8417", "1")) == b"780~0032-5821~Le Poumon et le coeur"

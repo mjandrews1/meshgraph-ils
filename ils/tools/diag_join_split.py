@@ -9,15 +9,17 @@ is grounded in data, not guesswork.
 
 What it reports:
   * B2 unambiguity scan: every ^issn redirect source that is ALSO a
-    loaded serial key (one form, two identities - the linking slice
-    owns the policy if any exist).
-  * Per joined work, the re-derived key under BOTH resolution orders
-    (direct-key first, the steps' semantic order; redirect first, the
-    join pass' order), classified: ok / norm-gap (stored evidence not
-    in canonical ISSN form) / linking-not-issn-shaped /
-    direct-first-only / join-order-only / both-orders-mismatch.
+    loaded serial key (one form, two identities; under the linking-
+    slice policy the KEY wins and the redirect stays evidence).
+  * Per joined work, the re-derived key under THE policy (direct
+    serial-key existence first, then the ^issn redirect - mirrors
+    marc_loader.resolve_issn_form), classified: ok / norm-gap
+    (stored evidence not in canonical ISSN form) / linking-not-issn-
+    shaped / policy-mismatch. After the policy re-run (marc_loader
+    --join-only) mismatches MUST be zero; a nonzero count means the
+    join pass has not been re-run or the globals changed under it.
   * Top serials by mismatch count and 12 detailed samples (the form,
-    its redirect target, its direct-key title, both derived keys).
+    its redirect target, its direct-key title, the policy key).
   * Succession census: resolved ^suc edges and how many are
     self-edges (succ == pred, e.g. a 785 $x naming the record's own
     key - live data fact, first seen on 0000-0671, Dec 1 2026).
@@ -78,24 +80,20 @@ for src in walk("^issn", ()):
 print("B2 redirect-sources-that-are-serial-keys: count=", b2_count, " sample=", b2)
 
 
-def resolve(form, direct_first):
+def resolve(form):
+    """THE policy (linking slice, Dec 2 2026): direct serial-key
+    existence first, then the ^issn redirect - mirrors marc_loader
+    .resolve_issn_form and the OPAC serial route's read."""
     nl = norm(form)
     if nl is None:
         return None
-    if direct_first:
-        if get("^entity", ("serial", nl)) is not None:
-            return nl
-        return get("^issn", (nl,))
-    rd = get("^issn", (nl,))
-    if rd is not None:
-        return rd
     if get("^entity", ("serial", nl)) is not None:
         return nl
-    return None
+    return get("^issn", (nl,))
 
 
 joined = 0
-mm_direct = mm_join = norm_gap = 0
+mm_policy = norm_gap = 0
 cats = {}
 serial_hist = {}
 samples = []
@@ -109,35 +107,29 @@ for wid in walk("^entity", ("work",)):
     linking = get("^entity", ("work", wid, "issn_linking"))
     raw = get("^entity", ("work", wid, "raw_issn"))
 
-    def rederive(direct_first):
+    def rederive():
         key = None
         if linking:
-            key = resolve(linking, direct_first)
+            key = resolve(linking)
         if key is None and raw:
             for rv in raw.split(","):
-                key = resolve(rv, direct_first)
+                key = resolve(rv)
                 if key is not None:
                     break
         return key
 
-    kd = rederive(True)    # steps-like order (direct-key first)
-    kj = rederive(False)   # join-like order (redirect first)
+    kp = rederive()   # THE policy: direct key > redirect, globals-only
     if linking and norm(linking) is None:
         cat = "linking-not-issn-shaped"
     elif linking and norm(linking) != linking:
         cat = "norm-gap"
-    elif kd != serial and kj != serial:
-        cat = "both-orders-mismatch"
-    elif kd != serial:
-        cat = "direct-first-only"
-    elif kj != serial:
-        cat = "join-order-only"
+    elif kp != serial:
+        cat = "policy-mismatch"
     else:
         cat = "ok"
     cats[cat] = cats.get(cat, 0) + 1
-    if kd != serial or kj != serial:
-        mm_direct += (kd != serial)
-        mm_join += (kj != serial)
+    if kp != serial:
+        mm_policy += 1
         if linking and norm(linking) != linking and norm(linking) is not None:
             norm_gap += 1
         serial_hist[serial] = serial_hist.get(serial, 0) + 1
@@ -146,17 +138,17 @@ for wid in walk("^entity", ("work",)):
             samples.append((wid, serial, linking, nl, raw,
                             get("^issn", (nl,)) if nl else None,
                             get("^entity", ("serial", nl)) if nl else None,
-                            kd, kj))
+                            kp))
 
 print("joined works checked:", joined)
-print("mismatch direct-first(steps order):", mm_direct)
-print("mismatch redirect-first(join order):", mm_join)
+print("policy mismatches (stored serial != direct-key>redirect re-derivation):",
+      mm_policy)
 print("norm-gap linking values among mismatches:", norm_gap)
 print("categories:", cats)
 print("top mismatch serials:", sorted(serial_hist.items(), key=lambda kv: -kv[1])[:8])
 for s in samples:
     print("SAMPLE wid=%s serial=%s linking=%r norm=%r raw=%r issn_redirect=%r "
-          "direct_title=%r kd=%r kj=%r" % s)
+          "direct_title=%r policy_key=%r" % s)
 
 self_edge = resolved_edges = 0
 for pred in walk("^suc", ()):

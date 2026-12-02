@@ -77,7 +77,20 @@ Design contracts honored (recorded decisions, not re-derived here):
     PubMed work whose issn_linking (preferred: it IS an ISSN-L) or
     raw_issn (via ^issn redirects) resolves. Deterministic exact-key,
     attribute-typed evidence, no ^link; unjoinable evidence is
-    counted+WARNed, never guessed.
+    counted+WARNed, never guessed. RESOLUTION POLICY (linking slice,
+    Dec 2 2026, Mark's confirmed decision): every ISSN form resolves
+    through resolve_issn_form - DIRECT SERIAL-KEY EXISTENCE FIRST,
+    then the ^issn redirect, against the persistent globals alone
+    (never a run's in-memory maps) - so join decisions and succession
+    counterparts are reproducible from globals and independent of
+    file order, and they read the same priority the OPAC serial
+    route serves (direct hit, else redirect). Live baseline at the
+    flip: 3,884 of 32,444 redirect sources are also loaded serial
+    keys (legitimate succession shape), and the first join resolved
+    colliding forms file-order-dependently (1,252 direct-first-only
+    / 1,565 join-order-only / 156 unrecoverable classes over 21,019
+    joined works; ils/tools/diag_join_split.py). --join-only re-runs
+    the join pass with no load: the policy flip is one command.
 
 Source shape (live-grounded Dec 1 2026, whole-serfile + catplus
 chunk-1 censuses): MARC 21 slim XML with namespace prefix marc:;
@@ -265,24 +278,42 @@ def resolve_heading(heading, rev):
     return rev.get(trim_heading(heading))
 
 
-def resolve_counterpart(x_raw, w_raw, issn_map, lccn_map, yottadb=None):
-    """780/785 counterpart -> serial key or None. $x first (ISSN), then
-    $w in the DLC-LCCN shape; both against this run's maps, then the
-    engine's ^issn redirects, then direct serial-key existence. Pure
-    given the maps; the engine probes are optional."""
+def resolve_issn_form(yottadb, form):
+    """THE ISSN-form resolution policy (linking slice, Dec 2 2026,
+    Mark's confirmed decision): DIRECT SERIAL-KEY EXISTENCE FIRST,
+    then the ^issn redirect - against the persistent globals alone,
+    never a run's in-memory maps. Deterministic and reproducible: the
+    citation join, succession counterparts, and the OPAC serial route
+    all read this one priority and can never disagree. A form that is
+    both a loaded serial key and a redirect source resolves to ITSELF:
+    the key form is a record's identity (an ISSN-L), while the
+    redirect is variant evidence another record carries (live
+    baseline: 3,884 of 32,444 redirect sources are also keys -
+    legitimate succession shape, e.g. 0032-5821 "Le Poumon et le
+    coeur." whose successor 0761-8417 carries it as an 022 variant;
+    the first join resolved those forms file-order-dependently).
+    Returns the serial key or None; callers count unresolvable
+    evidence, never guess."""
+    nl = norm_issn(form)
+    if nl is None:
+        return None
+    if yottadb.get(ENTITY_GLOBAL, (SERIAL_FAMILY, nl)) is not None:
+        return nl
+    got = yottadb.get(ISSN_GLOBAL, (nl,))
+    return got.decode("utf-8") if got is not None else None
+
+
+def resolve_counterpart(x_raw, w_raw, lccn_map, yottadb=None):
+    """780/785 counterpart -> serial key or None. $x first (ISSN),
+    resolved through resolve_issn_form (THE policy: direct key >
+    redirect, globals-only); then $w in the DLC-LCCN shape against
+    this run's lccn_map (LCCN carries no persistent redirect global,
+    so that leg stays run-scoped by design, first-writer-wins
+    in-run; live census: 14 shared 010s across serfile). Without an
+    engine the $x leg resolves nothing; pure given the map."""
     key = None
-    nx = norm_issn(x_raw)
-    if nx is not None:
-        key = issn_map.get(nx)
-    if key is None and nx is not None:
-        if yottadb is not None:
-            got = yottadb.get(ISSN_GLOBAL, (nx,))
-            if got is not None:
-                key = got.decode("utf-8")
-    if key is None and nx is not None:
-        if yottadb is not None and yottadb.get(
-                ENTITY_GLOBAL, (SERIAL_FAMILY, nx)) is not None:
-            key = nx
+    if yottadb is not None:
+        key = resolve_issn_form(yottadb, x_raw)
     if key is None:
         dl = norm_dlc_w(w_raw)
         if dl is not None:
@@ -581,7 +612,7 @@ def apply_record(rec, src, yottadb, rev, version, asof):
     return stats
 
 
-def resolve_successions(candidates, issn_map, lccn_map, yottadb, gated=True):
+def resolve_successions(candidates, lccn_map, yottadb, gated=True):
     """Phase 2: write ^suc edges after all serials are known.
 
     candidates: (serial_key, tag, x, w, t) in load order. Unresolved
@@ -600,7 +631,7 @@ def resolve_successions(candidates, issn_map, lccn_map, yottadb, gated=True):
             skips += 1
 
     for skey, tag, x, w, t in candidates:
-        key = resolve_counterpart(x, w, issn_map, lccn_map, yottadb)
+        key = resolve_counterpart(x, w, lccn_map, yottadb)
         n = seq.get(skey, 0) + 1
         seq[skey] = n
         title = (t or "").strip().rstrip(" /:;,.").strip()
@@ -614,13 +645,19 @@ def resolve_successions(candidates, issn_map, lccn_map, yottadb, gated=True):
     return resolved, unresolved, writes, skips
 
 
-def join_citations(yottadb, issn_map, gated=True):
+def join_citations(yottadb, gated=True):
     """Post-load pass: join PubMed works to serials by exact key.
 
     ^entity("work", <wid>, "serial") = <serial key> (attribute-typed
     evidence; no ^link). Preference: issn_linking (it IS an ISSN-L),
-    then raw_issn via the ^issn redirects. Unjoinable evidence is
-    counted, never guessed. Returns (joined, unjoinable, writes, skips).
+    then raw_issn forms in stored order. Every form resolves through
+    resolve_issn_form, THE policy helper (direct key > redirect,
+    globals-only): join decisions are reproducible from the
+    persistent globals alone and independent of file/load order (the
+    first join consulted a run's in-memory first-writer map and was
+    file-order dependent; closed by the linking slice). Unjoinable
+    evidence is counted, never guessed. Returns (joined, unjoinable,
+    writes, skips).
     """
     joined = unjoinable = writes = skips = 0
 
@@ -633,31 +670,14 @@ def join_citations(yottadb, issn_map, gated=True):
             skips += 1
 
     for wid in _walk_level(yottadb, ENTITY_GLOBAL, (WORK_FAMILY,)):
-        key = None
         linking = yottadb.get(ENTITY_GLOBAL, (WORK_FAMILY, wid, "issn_linking"))
-        if linking is not None:
-            nl = norm_issn(linking.decode("utf-8"))
-            if nl is not None:
-                key = issn_map.get(nl)
-                if key is None:
-                    got = yottadb.get(ISSN_GLOBAL, (nl,))
-                    key = got.decode("utf-8") if got is not None else None
-                if key is None and yottadb.get(
-                        ENTITY_GLOBAL, (SERIAL_FAMILY, nl)) is not None:
-                    key = nl
         raw = yottadb.get(ENTITY_GLOBAL, (WORK_FAMILY, wid, "raw_issn"))
+        key = None
+        if linking is not None:
+            key = resolve_issn_form(yottadb, linking.decode("utf-8"))
         if key is None and raw is not None:
             for rv in raw.decode("utf-8").split(","):
-                nr = norm_issn(rv)
-                if nr is None:
-                    continue
-                key = issn_map.get(nr)
-                if key is None:
-                    got = yottadb.get(ISSN_GLOBAL, (nr,))
-                    key = got.decode("utf-8") if got is not None else None
-                if key is None and yottadb.get(
-                        ENTITY_GLOBAL, (SERIAL_FAMILY, nr)) is not None:
-                    key = nr
+                key = resolve_issn_form(yottadb, rv)
                 if key is not None:
                     break
         if key is None:
@@ -672,8 +692,9 @@ def join_citations(yottadb, issn_map, gated=True):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description="NLM CatLine/SerLine MARCXML load (Phase 2)")
-    ap.add_argument("--source", required=True, choices=SOURCES,
-                    help="which line owns this load (leader-source ownership rule)")
+    ap.add_argument("--source", required=False, choices=SOURCES,
+                    help="which line owns this load (leader-source "
+                         "ownership rule; not used with --join-only)")
     ap.add_argument("--file", action="append", default=[],
                     help="MARCXML/XML.GZ file to load (repeatable; "
                          "lease files are downloaded separately)")
@@ -682,8 +703,17 @@ def main(argv=None):
     ap.add_argument("--join-citations", action="store_true",
                     help="after a serline load, join PubMed works to serials "
                          "by exact ISSN key (deterministic, attribute-typed)")
+    ap.add_argument("--join-only", action="store_true",
+                    help="re-run ONLY the citation-serial join pass under "
+                         "the linking-slice policy (direct key > redirect, "
+                         "globals-only): no file load, no succession pass, "
+                         "no ^load bookkeeping")
     args = ap.parse_args(argv)
-    if not args.file:
+    if args.join_only and (args.file or args.source):
+        ap.error("--join-only takes no --file/--source (it loads nothing)")
+    if not args.join_only and not args.source:
+        ap.error("--source is required (which line owns this load)")
+    if not args.join_only and not args.file:
         ap.error("--file is required (lease products are local files; "
                  "this loader never downloads)")
 
@@ -698,6 +728,23 @@ def main(argv=None):
             "with the release in force and none may be invented")
     version = ver_b.decode("utf-8")
 
+    if args.join_only:
+        # Linking-slice policy re-run: files untouched, succession
+        # untouched, ^load bookkeeping untouched - ONLY the join pass,
+        # reproducible from the persistent globals alone.
+        t0 = time.perf_counter()
+        joined, unjoinable, join_writes, join_skips = join_citations(yottadb)
+        elapsed = time.perf_counter() - t0
+        rate = joined / elapsed if elapsed > 0 else 0.0
+        print("MARC citation-serial join (policy: direct key > redirect, "
+              "globals-only)")
+        print("  citation-serial join: joined=%d unjoinable=%d"
+              % (joined, unjoinable))
+        print("  writes: applied=%d skipped-unchanged=%d"
+              % (join_writes, join_skips))
+        print("  rate: %.0f/s over %.1fs" % (rate, elapsed))
+        return 0
+
     rev, collisions = build_mesh_reverse_map(yottadb)
     if collisions:
         print("  WARNING: %d MeSH preferred terms carry more than one DUI "
@@ -711,8 +758,9 @@ def main(argv=None):
 
     seen = applied = skipped_own = skipped_idx = writes = skips = 0
     edges = unresolved = agents = redirects = bad_issn = bad_issn_l = 0
-    issn_map = {}       # norm raw ISSN -> serial key (this run)
-    lccn_map = {}       # serial LCCN -> serial key (this run)
+    lccn_map = {}       # serial LCCN -> serial key (this run; the $w
+                        # succession leg only - LCCN has no persistent
+                        # redirect global, live census 14 shared 010s)
     candidates = []     # phase-2 succession
     for path in args.file:
         with _open_stream(path) as stream:
@@ -734,10 +782,6 @@ def main(argv=None):
                 bad_issn += st["bad_issn"]
                 bad_issn_l += st["bad_issn_l"]
                 key = st["key"]
-                for raw in payload["raw_issns"]:
-                    issn_map.setdefault(raw, key)
-                if payload["issn_l"] and payload["issn_l"] not in issn_map:
-                    issn_map.setdefault(payload["issn_l"], key)
                 if payload["lccn"] and payload["kind"] == "serial":
                     lccn_map.setdefault(payload["lccn"], key)
                 for tag, x, w, t in payload["succession"]:
@@ -751,13 +795,13 @@ def main(argv=None):
     suc_res = suc_unres = suc_writes = suc_skips = 0
     if src == "serline":
         (suc_res, suc_unres, suc_writes,
-         suc_skips) = resolve_successions(candidates, issn_map, lccn_map, yottadb)
+         suc_skips) = resolve_successions(candidates, lccn_map, yottadb)
         writes += suc_writes
         skips += suc_skips
 
     joined = unjoinable = join_writes = join_skips = 0
     if src == "serline" and args.join_citations:
-        joined, unjoinable, join_writes, join_skips = join_citations(yottadb, issn_map)
+        joined, unjoinable, join_writes, join_skips = join_citations(yottadb)
         writes += join_writes
         skips += join_skips
 
