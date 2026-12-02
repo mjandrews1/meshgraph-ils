@@ -56,6 +56,17 @@ variable ilsok         \ cleared on the first real read error
     -1 BYE-CODE !
 ;
 
+\ ilnum ( n -- ) signed decimal WITHOUT a trailing space. The Forth
+\ `.` prints "n " (number + space), and the Prometheus text format
+\ reads the empty third token as a timestamp, fails to parse, and
+\ node_exporter drops the WHOLE ils_watch.prom file - found live Dec 2
+\ 2026 (the phase-1 sync panels had been blind since the Nov 29 watch
+\ slice; only the wrapper's printf lines survived). Standard pictured
+\ output: <# #s #> with SIGN for negatives.
+: ilnum ( n -- )
+    dup >r abs 0 <# #s r> sign #> type
+;
+
 \ ilread ( nameA nameL subA subL -- n ) GET with daemon semantics:
 \   status 0 -> parsed value; GVUNDEF -> 0 (undefined, like the daemon);
 \   any other negative -> real error: verdict line, clear ilsok, yield 0
@@ -84,13 +95,13 @@ variable ilsok         \ cleared on the first real read error
     ilsok @ IF
         ." # HELP meshgraph_sync_lag Change-log records appended but not yet projected." CR
         ." # TYPE meshgraph_sync_lag gauge" CR
-        ." meshgraph_sync_lag " ilshead @ ilsckpt @ - . CR
+        ." meshgraph_sync_lag " ilshead @ ilsckpt @ - ilnum CR
         ." # HELP meshgraph_sync_head Highest allocated change-log sequence." CR
         ." # TYPE meshgraph_sync_head gauge" CR
-        ." meshgraph_sync_head " ilshead @ . CR
+        ." meshgraph_sync_head " ilshead @ ilnum CR
         ." # HELP meshgraph_sync_checkpoint Last durably projected change-log sequence." CR
         ." # TYPE meshgraph_sync_checkpoint gauge" CR
-        ." meshgraph_sync_checkpoint " ilsckpt @ . CR
+        ." meshgraph_sync_checkpoint " ilsckpt @ ilnum CR
         ." # HELP meshgraph_sync_probe_success 1 when every probe read was clean." CR
         ." # TYPE meshgraph_sync_probe_success gauge" CR
         ." meshgraph_sync_probe_success 1" CR

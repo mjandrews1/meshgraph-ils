@@ -15,10 +15,15 @@ tree e5617638):
   prompt text. It also has NO -e option (csrc/pf_main.c parses only
   -i, -q, -d; anything else prints "Unrecognized option!" and exits 1).
 - pForth's `.` prints the number then a TRAILING SPACE (csrc/pf_words.c
-  ffDot: MSG(ConvertNumberToText(...)) + EMIT(' ')), so every watch.4th
-  metric line ends "key value " (observed live Nov 30 as
-  'meshgraph_sync_lag 0 '). The textfile format tolerates trailing
-  whitespace; these tests rstrip before the strict two-token match.
+  ffDot: MSG(ConvertNumberToText(...)) + EMIT(' ')), so a watch.4th
+  metric line written with `.` ends "key value " (observed live Nov 30
+  as 'meshgraph_sync_lag 0 '). CORRECTION (found live Dec 2 2026): the
+  Prometheus textfile format does NOT tolerate that trailing space -
+  the empty third token parses as a timestamp, node_exporter drops the
+  WHOLE file, and the phase-1 sync panels had been blind since the
+  Nov 29 watch slice. watch.4th now prints numbers via ilnum (pictured
+  output <# #s #> with SIGN, no trailing space) and these tests assert
+  no-trailing-whitespace on every metric line.
 - STDIN-DRIVEN INTERACTIVE MODE IS NOT SCRIPTABLE (observed live Nov
   30, grounded in csrc/pf_io.c ioAccept + the posix sdTerminalIn):
   ioAccept echoes every char it reads (sdTerminalEcho per char, plus a
@@ -200,9 +205,14 @@ def test_watch_4th_emits_contract_lines(pforth_bin, ydb_env):
     for l in lines:
         if l.lstrip().startswith("#"):
             continue  # HELP/TYPE comments: part of the textfile format
-        # rstrip: pForth's `.` emits a trailing space (module header);
-        # the exposition format tolerates it, the regex does not.
-        m = LINE.match(l.rstrip())
+        # NO trailing whitespace, no rstrip tolerance: the Prometheus
+        # text format parses the empty third token as a timestamp and
+        # node_exporter drops the WHOLE file (found live Dec 2 2026;
+        # the old comment claimed the format tolerated pForth's
+        # trailing-space `.` - it does not, and the sync panels had
+        # been blind since the Nov 29 watch slice because of it).
+        assert l == l.rstrip(), f"trailing whitespace breaks textfile parse: {l!r}"
+        m = LINE.match(l)
         assert m, f"non-contract line: {l!r}"
         keys.add(m.group(1))
     for key in EXPECTED_KEYS:
