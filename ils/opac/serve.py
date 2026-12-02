@@ -333,6 +333,12 @@ def _send_json(handler, status, obj, extra=()):
 class Handler(BaseHTTPRequestHandler):
     server_version = "ils-opac/1"
     protocol_version = "HTTP/1.1"
+    # Nagle off: _send_json writes headers and body as two segments;
+    # with Nagle on, the body waits for a delayed ACK of the headers
+    # (found live + reproduced Dec 2 2026: p50 44.0ms per browse on the
+    # guest AND in a stubbed sandbox bench, all latency clustered at
+    # the ~40ms delayed-ACK timer; TCP_NODELAY drops it to ~1ms).
+    disable_nagle_algorithm = True
 
     def do_GET(self):
         try:
