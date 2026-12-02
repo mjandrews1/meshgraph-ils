@@ -23,7 +23,8 @@ Feature: Phase 2 acceptance criteria
   Scenario: Indexing populations never silently mix
     Given indexed and never-indexed citations both match a facet
     When the facet is queried without an explicit status flag
-    Then only the medline_indexed population is returned
+    Then only the indexed population is returned
+    And every result carries its indexing status
 
   # Engine layer (Gherkin promotion, Dec 1 2026): the same properties
   # verified directly against the live globals through the conftest
