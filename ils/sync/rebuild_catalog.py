@@ -97,6 +97,12 @@ TNT_HOST = os.environ.get("TNT_HOST", "127.0.0.1")
 TNT_PORT = int(os.environ.get("TNT_PORT", "3301"))
 TNT_USER = os.environ.get("TNT_USER") or None
 TNT_PASS = os.environ.get("TNT_PASS") or None
+# Post-restart recovery gate bound (live fact Dec 2 2026: ping answers
+# during snapshot recovery but writes reject with "Snapshot recovery
+# does not support write requests"; the gate polls
+# box.ctl.is_recovery_finished() up to this many seconds before the
+# first mutation).
+RECOVERY_WAIT_SECONDS = int(os.environ.get("ILS_RECOVERY_WAIT", "300"))
 
 # One server-side helper, defined once per run: replace a batch of
 # tuples in one round trip. Defined via eval (no args to define, so no
@@ -312,6 +318,22 @@ def main() -> int:
     # here - see module docstring for the recorded decision.)
     tnt = tarantool.Connection(TNT_HOST, TNT_PORT, user=TNT_USER, password=TNT_PASS)
     tnt.ping()
+
+    # Post-restart recovery gate (fail-before-mutation, BEFORE the pause
+    # epoch so a trip leaves no pause node behind): ping alone does not
+    # prove writability - a just-restarted instance still replaying its
+    # snapshot answers ping but rejects writes. Poll the recovery flag,
+    # bounded. The sync daemon needs no such gate: its poll loop holds
+    # the checkpoint on error and re-projects next pass (fail-soft).
+    deadline = time.monotonic() + RECOVERY_WAIT_SECONDS
+    while not tnt.eval("return box.ctl.is_recovery_finished()")[0]:
+        if time.monotonic() > deadline:
+            raise RuntimeError(
+                "Tarantool still in snapshot recovery after %ds "
+                "(box.ctl.is_recovery_finished()); refusing to touch "
+                "the projections - re-run this script once the "
+                "instance finishes recovery" % RECOVERY_WAIT_SECONDS)
+        time.sleep(1.0)
 
     # Epoch pause: the daemon holds its checkpoint while this exists.
     yottadb.set(
