@@ -122,6 +122,56 @@ def one_serial_both_titles(engine_ctx):
     assert body["titles"][0] == body["title"]
 
 
+# --- Scenario: Conflicted ISSN-L surfaces every claimant ------------------
+#
+# The write side is ils/tools/issn_conflict_apply.py (anomaly-class
+# shared-ISSN-L keys, diag_shared_l's adjudication): the Given walks
+# the live serial keys for the first ^entity("serial", key, "conflict")
+# subtree and SKIPS - never fails - while the apply tool has not run
+# (the established skip-not-fail pattern; the scenario goes green at
+# the conflict slice).
+
+@given("a serial key carries explicit conflict evidence")
+def serial_key_carries_conflict(engine_ctx, ydb):
+    for key in _walk(ydb, "^entity", ("serial",)):
+        if ydb.data("^entity", ("serial", key, "conflict")):
+            engine_ctx["conflict_key"] = key
+            return
+    pytest.skip("no conflict evidence in globals "
+                "(ils/tools/issn_conflict_apply.py not run yet)")
+
+
+@when("the conflicted serial is fetched by its key")
+def conflicted_serial_fetched_by_key(engine_ctx):
+    if "conflict_key" not in engine_ctx:
+        pytest.skip("no conflict key selected in the given step")
+    with _client_or_skip() as client:
+        r = _route_or_skip(
+            client, "/opac/serial/" + engine_ctx["conflict_key"])
+        assert r.status_code == 200, r.text
+        engine_ctx["conflict_body"] = r.json()
+
+
+@then("every distinct-title claimant of the key is listed in the answer")
+def every_claimant_listed(engine_ctx):
+    body = engine_ctx["conflict_body"]
+    conflict = body.get("conflict", [])
+    assert len(conflict) >= 2, (
+        f"a conflicted key must list at least two claimants, got "
+        f"{len(conflict)}"
+    )
+    titles = {c["title"] for c in conflict}
+    assert len(titles) == len(conflict), (
+        "claimant titles must be distinct (the anomaly class)"
+    )
+    # The served title is the entity value - the LAST claimant's title
+    # by the loader's merge order - so it must be among the claimants:
+    # the array explains the answer, the answer hides nothing.
+    assert body["title"] in titles, (
+        f"served title {body['title']!r} is not among the claimants"
+    )
+
+
 # --- Scenario: as-of MeSH version query is historically correct ------------
 #
 # Route-bound twin of the engine as-of scenario. The facet window is

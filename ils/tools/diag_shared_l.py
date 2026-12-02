@@ -18,9 +18,10 @@ claimants using the loader's OWN parse (imported from
   anomaly         distinct titles, no cross-reference -> either ISSN
                   reuse across serials or a cataloging error;
                   RECORDED as a data finding and STILL never split
-                  (the doctrine; if a future slice ever raises
-                  explicit ^issn conflict nodes, anomalies are the
-                  only candidates)
+                  (the doctrine; the explicit conflict evidence for
+                  this class is written by the sibling tool
+                  issn_conflict_apply.py, which reuses THIS file's
+                  classify() so the adjudication cannot drift)
 
 Offline and read-only: files in, stdout out; NO engine access, NO
 writes. Runs on any machine that can read the file.
@@ -133,7 +134,8 @@ def main(argv=None):
                                                    c["title"]))
     if hist["anomaly"]:
         print("  NOTE: anomalies are recorded, never split (the doctrine);"
-              " explicit ^issn conflict nodes are a future-slice decision")
+              " explicit conflict evidence for this class is written by"
+              " ils/tools/issn_conflict_apply.py")
     return 0
 
 

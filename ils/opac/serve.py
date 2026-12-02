@@ -37,7 +37,12 @@ HEAD, deliberately, so the contract stays one verb):
       are sorted NUMERICALLY by int(seq) - the succession PK is a
       string pair, and string order breaks past 9. Edges whose target
       is "unresolved" are HIDDEN from patrons (staff-visible fact, not
-      a patron one).
+      a patron one). When the key carries explicit conflict evidence
+      (the issn_conflict projection, anomaly-class shared-ISSN-L
+      keys), a "conflict" array lists EVERY distinct-title claimant
+      cid-sorted - the serial IS found, the array is the honest
+      disambiguation, so no claimant is silently hidden behind the
+      last-writer title.
 
   GET /staff/space/<name>/count
       401 missing/unknown Bearer token; 403 known token of a non-staff
@@ -88,7 +93,7 @@ RESULT_CAP = 1000
 DEFAULT_INDEXED = frozenset({"medline_indexed", "catalog_indexed"})
 KNOWN_SPACES = frozenset({
     "mesh_desc", "citation", "mesh_edge",
-    "serial", "succession", "issn_redirect",
+    "serial", "succession", "issn_redirect", "issn_conflict",
 })
 MESH_DESC_SPACE = "mesh_desc"
 MESH_EDGE_SPACE = "mesh_edge"
@@ -96,6 +101,7 @@ MESH_EDGE_DUI_INDEX = "dui_version"
 SERIAL_SPACE = "serial"
 SUCCESSION_SPACE = "succession"
 ISSN_REDIRECT_SPACE = "issn_redirect"
+ISSN_CONFLICT_SPACE = "issn_conflict"
 STAFF_CLASS = "staff"
 
 BIND = os.environ.get("OPAC_BIND", "127.0.0.1")
@@ -266,12 +272,24 @@ def serial(db, form):
     succession = [{"seq": s[1], "tag": s[2], "to": s[3], "title": s[4]}
                  for s in sucs[:RESULT_CAP]]
     titles = [title] + [s["title"] for s in succession]
-    return 200, {
+    body = {
         "key": key,
         "title": title,
         "succession": succession,
         "titles": titles,
     }
+    con = _rows(db.select(ISSN_CONFLICT_SPACE, (key,)))
+    if con:
+        # Explicit conflict evidence (rebuild-backed from
+        # ^entity("serial", key, "conflict", cid), written by
+        # ils/tools/issn_conflict_apply.py): every distinct-title
+        # claimant of the key is listed, cid-sorted, never silently
+        # hidden. Present on BOTH resolution paths: the conflict rides
+        # the canonical key, not the fetched form.
+        body["conflict"] = [
+            {"cid": r[1], "title": r[2]} for r in sorted(con)
+        ]
+    return 200, body
 
 
 def _auth_class(auth_header):

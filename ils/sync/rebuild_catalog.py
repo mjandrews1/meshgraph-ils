@@ -20,11 +20,14 @@ schema hook:
   serial        (key, title)                      PK key
   succession    (pred_key, seq, tag, to_key, title)  PK pred_key+seq
   issn_redirect (source, target)                 PK source
+  issn_conflict (key, cid, title)                PK key+cid
 
 serial is daemon-projected (the ilszce trigger defs already log
-serial writes); succession and issn_redirect are rebuild-backed
-ONLY (no trigger defs on ^suc/^issn - re-run this script after any
-MARC load, per the runbook).
+serial writes); succession, issn_redirect and issn_conflict are
+rebuild-backed ONLY (no trigger defs on ^suc/^issn, and the conflict
+evidence sits at a depth-4 ^entity subscript beyond the ilszce defs -
+re-run this script after any MARC load or conflict-apply run, per the
+runbook).
 
 abs_ptr is "" until the abstracts slice (abstracts are never in memtx at
 full scale - capacity model). link_id is "" until the linking-records
@@ -91,6 +94,7 @@ SUC_GLOBAL = "^suc"
 SUC_SPACE = "succession"
 ISSN_GLOBAL = "^issn"
 ISSN_SPACE = "issn_redirect"
+ISSN_CONFLICT_SPACE = "issn_conflict"
 BATCH_SIZE = 1000
 
 TNT_HOST = os.environ.get("TNT_HOST", "127.0.0.1")
@@ -312,6 +316,41 @@ def rebuild_issn_redirects(flush):
     return scanned
 
 
+def rebuild_issn_conflicts(flush):
+    """One issn_conflict tuple per ^entity("serial", key, "conflict",
+    cid) leaf: (key, cid, title). The evidence is written by
+    ils/tools/issn_conflict_apply.py (anomaly-class shared-ISSN-L keys
+    only); the data() probe keeps the walk cheap on the vast majority
+    of keys with no conflict subtree (a plain int call, no exception
+    per key)."""
+    scanned = 0
+    cur = ""
+    while True:
+        try:
+            cur = yottadb.subscript_next(ENTITY_GLOBAL, (SERIAL_FAMILY, cur))
+        except yottadb.YDBNodeEnd:
+            break
+        key = cur.decode("utf-8")
+        if yottadb.data(ENTITY_GLOBAL, (SERIAL_FAMILY, key, "conflict")) == 0:
+            continue
+        cid = ""
+        while True:
+            try:
+                cid = yottadb.subscript_next(
+                    ENTITY_GLOBAL, (SERIAL_FAMILY, key, "conflict", cid))
+            except yottadb.YDBNodeEnd:
+                break
+            c = cid.decode("utf-8")
+            v = yottadb.get(ENTITY_GLOBAL, (SERIAL_FAMILY, key, "conflict", c))
+            flush.add((
+                key, c,
+                v.decode("utf-8") if v is not None else "",
+            ))
+            scanned += 1
+    flush.flush()
+    return scanned
+
+
 def main() -> int:
     started = time.time()
     # Fail-before-mutation gate: the wire must answer. (No release gate
@@ -354,6 +393,8 @@ def main() -> int:
         sucs = rebuild_succession(_Flush(tnt, SUC_SPACE))
         tnt.eval("box.space.%s:truncate()" % ISSN_SPACE)
         redirects = rebuild_issn_redirects(_Flush(tnt, ISSN_SPACE))
+        tnt.eval("box.space.%s:truncate()" % ISSN_CONFLICT_SPACE)
+        conflicts = rebuild_issn_conflicts(_Flush(tnt, ISSN_CONFLICT_SPACE))
     except Exception:
         # Fail-stopped: the pause is LEFT SET on purpose.
         traceback.print_exc()
@@ -370,9 +411,9 @@ def main() -> int:
     yottadb.delete(PAUSE_GLOBAL, (PAUSE_SUB,))
     print(
         "rebuild catalog+serving: works=%d citations=%d edges=%d "
-        "serials=%d succession=%d issn_redirects=%d "
+        "serials=%d succession=%d issn_redirects=%d conflicts=%d "
         "truncated+rewritten in %.1fs, pause released"
-        % (works, works, edges, serials, sucs, redirects,
+        % (works, works, edges, serials, sucs, redirects, conflicts,
            time.time() - started)
     )
     return 0

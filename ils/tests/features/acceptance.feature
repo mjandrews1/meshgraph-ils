@@ -14,6 +14,11 @@ Feature: Phase 2 acceptance criteria
     When the serial is fetched by ISSN-L
     Then one serial is returned with both titles in succession order
 
+  Scenario: Conflicted ISSN-L surfaces every claimant, never hides one
+    Given a serial key carries explicit conflict evidence
+    When the conflicted serial is fetched by its key
+    Then every distinct-title claimant of the key is listed in the answer
+
   Scenario: As-of MeSH version query is historically correct
     Given a citation was indexed under MeSH release 2026
     When the facet is queried as-of release 2026

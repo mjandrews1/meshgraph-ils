@@ -255,6 +255,41 @@ s6:create_index('primary', {
 })
 log.info('schema: issn_redirect space ready (source PK; rebuild-backed serving slice)')
 
+-- issn_conflict: ^entity("serial", key, "conflict", cid) = title, the
+-- explicit conflict evidence for shared-ISSN-L keys whose claimants
+-- adjudicate anomaly-class (ils/tools/diag_shared_l.py; written by
+-- ils/tools/issn_conflict_apply.py). One tuple per claimant; the
+-- serving layer surfaces every distinct-title claimant of a key
+-- instead of silently serving one. Rebuild-backed ONLY (no trigger
+-- defs on the evidence depth): re-run ils/sync/rebuild_catalog.py
+-- after the apply tool.
+local s7 = box.space.issn_conflict
+if s7 then
+  local fmt = s7:format()
+  if 3 ~= #fmt or 'key' ~= fmt[1].name or 'cid' ~= fmt[2].name
+    or 'title' ~= fmt[3].name then
+    s7:drop()
+    s7 = nil
+    log.warn('schema: dropped foreign-format issn_conflict (disposable '
+      .. 'projection; run ils/sync/rebuild_catalog.py to restore it '
+      .. 'from globals)')
+  end
+end
+s7 = s7 or box.schema.space.create('issn_conflict', {
+  if_not_exists = true,
+  format = {
+    { name = 'key', type = 'string' },
+    { name = 'cid', type = 'string' },
+    { name = 'title', type = 'string' },
+  },
+})
+s7:create_index('primary', {
+  type = 'tree',
+  parts = { { 1, 'string' }, { 2, 'string' } },
+  if_not_exists = true,
+})
+log.info('schema: issn_conflict space ready (key+cid PK; rebuild-backed serving slice)')
+
 -- Phase 1 loopback-only auth (see header). Re-granting is a no-op.
 box.schema.user.grant('guest', 'read,write,execute', 'universe')
 log.info('schema: guest granted read,write,execute on universe (Phase 1 loopback posture)')

@@ -120,6 +120,9 @@ def _stub_data():
         "issn_redirect": [
             ("0001-0001", "1234-5678"),
             ("0002-0002", "9999-0001"),
+            # Raw form onto the CONFLICTED key: the conflict must ride
+            # the redirect path too, not just a direct hit.
+            ("0003-0003", "8765-4321"),
         ],
         "succession": [
             # Numeric order after hiding: 1 (Other), 2 (Third), 10 (Late).
@@ -128,6 +131,14 @@ def _stub_data():
             ("1234-5678", "10", "absorbedby", "9999-0001", "Late Serial"),
             ("1234-5678", "2", "mergedinto", "9999-0001", "Third Serial"),
             ("1234-5678", "3", "splitinto", "unresolved", "Never Shown"),
+        ],
+        # Explicit conflict evidence (anomaly-class shared-ISSN-L):
+        # two DISTINCT-title claimants share the 8765-4321 key. The
+        # serial route must list BOTH, cid-sorted - never silently
+        # serve one behind the last-writer title.
+        "issn_conflict": [
+            ("8765-4321", "9900002", "Psychological Review"),
+            ("8765-4321", "9900001", "Journal of Comparative Psychology"),
         ],
     }
 
@@ -263,6 +274,46 @@ def test_serial_unknown_404(base_url):
     status, obj, _ = _jget(base_url, "/opac/serial/0000-0000")
     assert status == 404
     assert obj["error"] == "serial not found"
+
+
+def test_serial_conflict_surfaces_all_claimants(base_url):
+    """A conflicted key lists EVERY distinct-title claimant, cid-sorted;
+    the served title (the last-writer entity value) stays, and every
+    claimant is visible so none is hidden behind it."""
+    status, obj, _ = _jget(base_url, "/opac/serial/8765-4321")
+    assert status == 200
+    assert obj["key"] == "8765-4321"
+    assert obj["title"] == "Other Serial"  # the entity value, unchanged
+    conflict = obj["conflict"]
+    assert [c["cid"] for c in conflict] == ["9900001", "9900002"]
+    titles = [c["title"] for c in conflict]
+    assert titles == ["Journal of Comparative Psychology",
+                      "Psychological Review"]
+
+
+def test_serial_conflict_via_redirect(base_url):
+    """A raw-form fetch resolving to a conflicted key surfaces the
+    conflict too: ambiguity rides the canonical key, never the
+    resolution path."""
+    status, obj, _ = _jget(base_url, "/opac/serial/0003-0003")
+    assert status == 200
+    assert obj["key"] == "8765-4321"  # resolved through issn_redirect
+    assert len(obj["conflict"]) == 2
+
+
+def test_serial_unconflicted_has_no_conflict_key(base_url):
+    """Clean keys keep the EXACT response shape patrons see today:
+    the conflict key appears only when evidence exists."""
+    status, obj, _ = _jget(base_url, "/opac/serial/1234-5678")
+    assert status == 200
+    assert "conflict" not in obj
+
+
+def test_staff_space_issn_conflict_count(base_url):
+    """The new space joins the staff-count allowlist (KNOWN_SPACES)."""
+    status, obj, _ = _jget(base_url, "/staff/space/issn_conflict/count",
+                          auth="Bearer stafftok")
+    assert (status, obj) == (200, {"space": "issn_conflict", "count": 2})
 
 
 def test_staff_auth_ladder(base_url):
