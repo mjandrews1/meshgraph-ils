@@ -77,10 +77,16 @@ Design contracts honored (recorded decisions, not re-derived here):
     most common), then $w in the "(DLC)   <lccn>" shape. Unresolved
     counterparts (title-only, or OCoLC-only $w) are kept as EXPLICIT
     unresolved edges ("785~unresolved~<title>"), counted+WARNed.
-  * ^record("marc", <c_id>) carries the source INSIDE the value, so a
-    c_id arriving from a DIFFERENT source than its existing node is a
-    trusted-source violation and ABORTS (the cross-source guard gives
-    the ownership rule teeth).
+  * ^record("marc", <c_id>) carries the source INSIDE the value. A
+    c_id arriving from a DIFFERENT source than its existing node is
+    COUNTED AND WARNED, never re-owned (live fact, Dec 2 2026: the
+    December catplus monthly re-publishes 001s the serfile monthly
+    loads first, with leaders that disagree across products; the
+    existing owner keeps the node AND its tombstone-ledger
+    adjudication - a non-owning run never clears a ledger entry).
+    A MALFORMED node value stays a trusted-source ABORT, and the pure
+    record_value_or_guard keeps its abort as the direct-misuse
+    backstop.
   * Every mesh edge is version-stamped with the MeSH release in force
     (^load("mesh","release"); binding rule 2). The loader FAILS LOUD
     before any mutation when no release is in force. A same-day re-run
@@ -589,6 +595,26 @@ def apply_record(rec, src, yottadb, rev, version, asof):
              "agents": 0, "redirects": 0, "bad_issn": rec["bad_issn"],
              "bad_issn_l": rec["bad_issn_l"], "revived": 0}
 
+    # Cross-owned record node (the monthly case, live Dec 2 2026: the
+    # December catplus monthly re-publishes a 001 the serfile monthly
+    # had just loaded, with a leader that routes it as a work): the
+    # EXISTING owner keeps the node, this run skips the record LOUDLY.
+    # The check sits BEFORE the revival block on purpose: a run that
+    # does not own the record node never clears its tombstone ledger
+    # entry either (the owning line adjudicates revival). A malformed
+    # node value stays a trusted-source ABORT.
+    existing = yottadb.get(RECORD_GLOBAL, (LOAD_FAMILY, rec["cid"]))
+    if existing is not None:
+        comps = existing.decode("utf-8").split("~")
+        if len(comps) != 4:
+            raise RuntimeError(
+                "record %s carries a malformed node value %r "
+                "(trusted-source violation, aborting)"
+                % (rec["cid"], existing))
+        if comps[1] != src:
+            stats["cross_owner"] = 1
+            return stats
+
     # Revival: a live record re-asserts a tombstoned record node; the
     # deletion ledger entry is cleared (first-sighting bounds the
     # deletion on the way in, an honest revival clears it on the way
@@ -610,9 +636,9 @@ def apply_record(rec, src, yottadb, rev, version, asof):
         family = WORK_FAMILY
     key = record_key(rec, src)
 
-    # Cross-source guard BEFORE any mutation of this record (a record
-    # node from another source means the ownership rule is broken).
-    existing = yottadb.get(RECORD_GLOBAL, (LOAD_FAMILY, rec["cid"]))
+    # Same-source churn path (the cross-owner pre-check above owns the
+    # monthly skip policy; record_value_or_guard stays as the abort
+    # backstop for direct misuse).
     gated_set(RECORD_GLOBAL, (LOAD_FAMILY, rec["cid"]),
               record_value_or_guard(existing, src, asof, rec["cid"]))
 
@@ -795,6 +821,8 @@ def main(argv=None):
     src = args.source
 
     seen = applied = skipped_own = skipped_idx = writes = skips = 0
+    cross_own = 0          # cross-published 001s: node owned by other source
+    cross_samples = []     # first 5 c_ids for the WARN
     edges = unresolved = agents = redirects = bad_issn = bad_issn_l = 0
     idx_tomb = idx_repeat = idx_deferred = revived = merged = 0
     key_owners = {}       # serial key -> first claiming c_id (this run)
@@ -821,6 +849,12 @@ def main(argv=None):
                         skipped_own += 1
                     continue
                 st = apply_record(payload, src, yottadb, rev, version, asof)
+                if st.get("cross_owner"):
+                    # the existing owner keeps the node; NOT applied
+                    cross_own += 1
+                    if len(cross_samples) < 5:
+                        cross_samples.append(payload["cid"])
+                    continue
                 writes += st["writes"]
                 skips += st["skips"]
                 edges += st["edges"]
@@ -897,6 +931,12 @@ def main(argv=None):
         print("  WARNING: %d records skipped by the leader-source ownership rule "
               "('%s' does not own their leader pos7; expected in mixed monthlies)"
               % (skipped_own, src))
+    if cross_own:
+        print("  WARNING: %d records skipped, record node owned by the other "
+              "source (cross-published 001s, leaders disagree across "
+              "products; existing owner keeps the node and its ledger "
+              "adjudication, counted, never re-owned) sample=%s"
+              % (cross_own, cross_samples[:5]))
     if skipped_idx:
         print("  idxdel ledger: tombstoned=%d repeat=%d deferred=%d "
               "(of %d delete notifications)"

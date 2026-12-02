@@ -743,3 +743,79 @@ def test_main_end_to_end_shared_l_merge_warn(capsys, tmp_path):
     assert ydb.get("^entity", ("serial", "1111-2222")) is not None
     assert ydb.get("^record", ("marc", "2000001")) is not None
     assert ydb.get("^record", ("marc", "2000002")) is not None
+
+
+# -------------------------------------- cross-owned 001s (live Dec 2 2026)
+# The December catplus monthly re-publishes 001s the serfile monthly
+# loads first, with leaders that disagree across products: the
+# existing owner keeps the node AND its ledger adjudication, the
+# other line skips the record LOUDLY, malformed nodes still abort.
+
+
+def test_cross_owned_node_skips_loudly_owner_keeps_ledger():
+    mod = _loader()
+    ydb = FakeYDB()
+    work = _stream(mod, _synth(("245", " ", " ", [("a", "Cross-published work.")]),
+                               ("010", " ", " ", [("a", "  2005028374")]),
+                               leader="00763cam a2200289   4500"),
+                   source="catline")
+    assert work[0][0] == "ok" and work[0][2]["kind"] == "work"
+    payload = work[0][2]
+    cid = payload["cid"]
+    # the other line owns the node, and it sits in the tombstone ledger
+    ydb.set("^record", ("marc", cid), "marcxml~serline~2026-12-01~" + cid)
+    mod.tombstone_idxdel(ydb, cid, "2026-12-01")
+    st = mod.apply_record(payload, "catline", ydb, {}, "2026", "2026-12-02")
+    assert st.get("cross_owner") == 1
+    assert st["writes"] == 0
+    # the owner's node AND its ledger entry are intact (a non-owning
+    # run never clears a ledger entry)
+    assert ydb.get("^record", ("marc", cid)) == \
+        ("marcxml~serline~2026-12-01~" + cid).encode("utf-8")
+    assert ydb.get("^load", ("idxdel", cid)) == b"2026-12-01"
+    # the owning line's own re-apply proceeds and clears (revival)
+    ser = _stream(mod, _synth(("245", " ", " ", [("a", "Cross-published serial.")]),
+                              ("022", " ", " ", [("l", "0022-8621")]), cid=cid),
+                  source="serline")
+    st2 = mod.apply_record(ser[0][2], "serline", ydb, {}, "2026", "2026-12-02")
+    assert "cross_owner" not in st2
+    assert st2["revived"] == 1
+    assert ydb.get("^load", ("idxdel", cid)) is None
+
+
+def test_malformed_record_node_still_aborts():
+    mod = _loader()
+    ydb = FakeYDB()
+    work = _stream(mod, _synth(("245", " ", " ", [("a", "Any work.")]),
+                               ("010", " ", " ", [("a", "  2005028374")]),
+                               leader="00763cam a2200289   4500"),
+                   source="catline")
+    payload = work[0][2]
+    ydb.set("^record", ("marc", payload["cid"]), "value-without-tildes")
+    try:
+        mod.apply_record(payload, "catline", ydb, {}, "2026", "2026-12-02")
+        raise AssertionError("malformed node value must abort")
+    except RuntimeError as exc:
+        assert "malformed node value" in str(exc)
+
+
+def test_main_end_to_end_cross_owned_warn(capsys):
+    """Full main() rehearsal of the December 2026 live shape: a catline
+    monthly whose 001 was already loaded by the other line skips it
+    loudly, the rest of the file applies normally."""
+    mod = _loader()
+    ydb = FakeYDB()
+    ydb.set("^load", ("mesh", "release"), "2026")
+    # 101258277 is a fixture CATLINE record; pretend serline owns it
+    ydb.set("^record", ("marc", "101258277"),
+            "marcxml~serline~2026-12-01~101258277")
+    rc, out = _main_run(mod, ydb, ["--source", "catline", "--file", FIXTURE],
+                        capsys)
+    assert rc == 0
+    assert "seen=10 applied=3" in out
+    assert ("WARNING: 1 records skipped, record node owned by the other "
+            "source") in out
+    assert "'101258277'" in out
+    # never re-owned: the serline node value is untouched
+    assert ydb.get("^record", ("marc", "101258277")) == \
+        b"marcxml~serline~2026-12-01~101258277"
