@@ -483,6 +483,11 @@ class FakeYDB:
     def get(self, name, subs):
         return self.nodes.get((name, tuple(subs)))
 
+    def delete_node(self, name, subs):
+        # binding-faithful delete_node: removes the exact value node
+        # (no subtree); the tombstone ledger is value-only.
+        self.nodes.pop((name, tuple(subs)), None)
+
     def subscript_next(self, name, subs):
         # YDB $ORDER semantics (the Dec 1 FakeYDB lesson): a subscript
         # level EXISTS if ANY descendant node exists, so any node whose
@@ -619,3 +624,122 @@ def test_resolve_successions_writes_policy_edges():
         cand, {}, ydb)
     assert (resolved, unresolved, writes, skips) == (1, 0, 1, 0)
     assert ydb.get("^suc", ("0761-8417", "1")) == b"780~0032-5821~Le Poumon et le coeur"
+
+
+# ------------------------------------------- refresh slice (item 12, Dec 2 2026)
+# IDXDEL tombstone ledger (Mark's confirmed decision): first-sighting
+# ^load("idxdel", c_id) = asof, entities/edges NEVER touched, deferred
+# for records never loaded, revival clears, shared-$l merges counted
+# and never split.
+
+
+def test_idxdel_tombstone_first_sighting_then_repeat():
+    mod = _loader()
+    ydb = FakeYDB()
+    ydb.set("^record", ("marc", "1000001"),
+            "marcxml~serline~2026-11-30~1000001")
+    # first sighting: ledger entry written, entities untouched
+    assert mod.tombstone_idxdel(ydb, "1000001", "2026-12-01") == "tombstoned"
+    assert ydb.get("^load", ("idxdel", "1000001")) == b"2026-12-01"
+    # the monthlies repeat the same 753 IDXDEL lines every month:
+    # a repeat churns nothing (the ledger keeps the FIRST sighting)
+    assert mod.tombstone_idxdel(ydb, "1000001", "2026-12-02") == "repeat"
+    assert ydb.get("^load", ("idxdel", "1000001")) == b"2026-12-01"
+    # tombstoning never mutates catalog globals
+    ydb.set("^entity", ("serial", "0022-8621"), "Journal of neurology.")
+    assert mod.tombstone_idxdel(ydb, "1000001", "2026-12-02") == "repeat"
+    assert ydb.get("^entity", ("serial", "0022-8621")) == b"Journal of neurology."
+
+
+def test_idxdel_deferred_for_never_loaded_records():
+    mod = _loader()
+    ydb = FakeYDB()
+    # the catplus chunks 2-4 case: IDXDEL names a record that was never
+    # loaded; deferred, NO ledger entry (a later load of that record
+    # must not find itself pre-tombstoned)
+    assert mod.tombstone_idxdel(ydb, "9999999", "2026-12-01") == "deferred"
+    assert ydb.get("^load", ("idxdel", "9999999")) is None
+
+
+def test_revival_clears_ledger_and_counts():
+    mod = _loader()
+    ydb = FakeYDB()
+    recs = _stream(mod, _synth(("245", " ", " ", [("a", "Revived serial.")]),
+                               ("022", " ", " ", [("l", "0022-8621")])))
+    assert recs[0][0] == "ok"
+    payload = recs[0][2]
+    # tombstone, then a live record with the same c_id re-asserts
+    ydb.set("^record", ("marc", payload["cid"]),
+            "marcxml~serline~2026-11-30~" + payload["cid"])
+    mod.tombstone_idxdel(ydb, payload["cid"], "2026-12-01")
+    assert ydb.get("^load", ("idxdel", payload["cid"])) is not None
+    st = mod.apply_record(payload, "serline", ydb, {}, "2026", "2026-12-02")
+    assert st["revived"] == 1
+    assert ydb.get("^load", ("idxdel", payload["cid"])) is None
+    # the re-run is NOT a revival (churn-gated re-apply)
+    st2 = mod.apply_record(payload, "serline", ydb, {}, "2026", "2026-12-02")
+    assert st2["revived"] == 0
+
+
+def _main_run(mod, ydb, argv, capsys):
+    mod.ensure_ydb_env = lambda: ydb  # test seam: engine-free end-to-end
+    rc = mod.main(argv)
+    out = capsys.readouterr().out
+    return rc, out
+
+
+def test_main_end_to_end_ledger_and_merge(capsys):
+    """Full main() rehearsal over the REAL fixture (no engine): the
+    ledger line, the revival line, the merge WARN, and the never-split
+    doctrine all observable exactly as the live run prints them."""
+    import contextlib  # noqa: F401 - stdlib only
+    mod = _loader()
+    ydb = FakeYDB()
+    ydb.set("^load", ("mesh", "release"), "2026")
+    # the fixture's IDXDEL record: pre-loaded so the notification
+    # tombstones; 100968281: pre-loaded AND pre-tombstoned so applying
+    # it revives (the ledger only ever names loaded records)
+    ydb.set("^record", ("marc", "9919083871106676"),
+            "marcxml~serline~2026-11-30~9919083871106676")
+    ydb.set("^record", ("marc", "100968281"),
+            "marcxml~serline~2026-11-30~100968281")
+    mod.tombstone_idxdel(ydb, "100968281", "2026-11-30")
+    rc, out = _main_run(mod, ydb, ["--source", "serline", "--file", FIXTURE],
+                        capsys)
+    assert rc == 0
+    assert "seen=10 applied=5 skipped-owner=4 skipped-idxdel=1" in out
+    assert "idxdel ledger: tombstoned=1 repeat=0 deferred=0 (of 1" in out
+    assert "revival: 1 records re-asserted" in out
+    led = ydb.get("^load", ("idxdel", "9919083871106676"))
+    assert led is not None and led.decode("utf-8").startswith("2026-")
+    assert ydb.get("^load", ("idxdel", "100968281")) is None
+    # fixture serial keys are distinct: no merge WARN
+    assert "merged onto existing" not in out
+    # the never-split doctrine: two claimants, one ^entity key
+    assert ydb.get("^entity", ("serial", "0022-8621")) is not None
+
+
+def test_main_end_to_end_shared_l_merge_warn(capsys, tmp_path):
+    """Two records, one ISSN-L: the second merges onto the first's key
+    (never split), counted, sampled in the WARN."""
+    mod = _loader()
+    xml = ('<?xml version="1.0" encoding="UTF-8"?><collection>'
+           + _synth(("245", " ", " ", [("a", "Alpha journal.")]),
+                    ("022", " ", " ", [("l", "1111-2222")]), cid="2000001")
+           + _synth(("245", " ", " ", [("a", "Alpha journal quarterly.")]),
+                    ("022", " ", " ", [("l", "1111-2222")]), cid="2000002")
+           + "</collection>")
+    f = tmp_path / "shared_l.xml"
+    f.write_text(xml)
+    ydb = FakeYDB()
+    ydb.set("^load", ("mesh", "release"), "2026")
+    rc, out = _main_run(mod, ydb, ["--source", "serline", "--file", str(f)],
+                        capsys)
+    assert rc == 0
+    assert "seen=2 applied=2" in out
+    assert "WARNING: 1 serial records merged onto existing ISSN-L keys" in out
+    assert "('1111-2222', '2000001', '2000002')" in out
+    # one entity key, two record nodes: the merge is real
+    assert ydb.get("^entity", ("serial", "1111-2222")) is not None
+    assert ydb.get("^record", ("marc", "2000001")) is not None
+    assert ydb.get("^record", ("marc", "2000002")) is not None

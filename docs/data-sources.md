@@ -197,3 +197,46 @@ is self-contained.
   date interval, RWDB CSV every working day).
 - Retraction edges import with source provenance (Crossref RWDB), never
   inferred; inferred/published edges stay distinguishable.
+
+## Per-source refresh policy (item 12, live Dec 2 2026)
+
+The operating cadence for the three loaded sources; automation lives in
+the ils-infra repo (74-refresh.sh: guest crons plus a wrapper whose
+evidence feeds the Prometheus freshness panel). All loads are
+churn-gated re-runs: re-applying unchanged data writes nothing, so
+refresh runs are safe to repeat and to schedule.
+
+- MeSH (annual). XML/MARC production-year files post once a year; the
+  daily RDF moves are not the load surface. The release-in-force gate
+  (^load("mesh","release")) makes the swap procedure explicit: run
+  mesh_loader against the new annual file in a maintenance window
+  BEFORE the next PubMed or MARC refresh, so every catalog mesh edge
+  stamped afterward carries the new release; superseded edges and
+  historical releases are retained, nothing is rewritten in place.
+- PubMed (weekly, Tue 03:10 UTC inside the guest). pubmed_loader
+  --term re-runs the Myasthenia Gravis[MeSH Terms] subset over
+  E-utilities; year-bucketed retrieval under the 9,999 cap, PMID
+  dedupe across buckets, churn-gated apply. Widening --term (the
+  pubmednotmedline widening) re-fetches the larger subset the same
+  way; ~420 MB once, then churn-gated. Daily upstream update files
+  exist but weekly cadence is the pilot subset's chosen policy.
+- MARC monthlies (2nd of month, 03:40 UTC inside the guest). wget the
+  dated serfile.YYYYMM01 / catplus.YYYYMM01 lease monthlies (-nc,
+  idempotent), then marc_loader --source serline on serfile (leader
+  ownership skips the catline records), --source catline on catplus,
+  then --join-only under the item-11 policy. The recurring 753
+  IDXDEL notifications per monthly feed the tombstone ledger: first
+  sighting writes ^load("idxdel", c_id), repeats churn nothing,
+  notifications naming never-loaded records (catplus chunks 2-4) are
+  counted as deferred deletions, and a live record re-asserting a
+  tombstoned c_id clears its ledger entry (revival, counted, never
+  silent). Entities and edges are never mutated by the ledger.
+- Shared-ISSN-L merges. The Serfile base carries serials sharing one
+  022$l (base census: 158 keys, 174 records merged onto an existing
+  key): one ISSN-L is one serial entity, counted in the load's WARN,
+  NEVER split (a split would fork citations across two keys), and
+  adjudicated offline by ils/tools/diag_shared_l.py (same-title /
+  lineage-linked / anomaly) using the loader's own parse.
+- Preprints and RWDB: not yet loaded; their cadences are already
+  binding for future slices (preprints crawled by date interval,
+  RWDB CSV every working day).

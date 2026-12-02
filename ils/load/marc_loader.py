@@ -34,9 +34,25 @@ Design contracts honored (recorded decisions, not re-derived here):
   * Works: keyed "catline:<c_id>" ALWAYS; the 010 LCCN is an ATTRIBUTE
     (live: catplus is 23.2% LCCN'd; the same LCCN even repeats across
     109 chunk-1 record pairs - it is not a work key). 999$a is stored
-    as "collection" (AUTH/NOC/WDN/HSTAR/KIE/... partner discriminator);
-    999$a IDXDEL records are skip+WARN-counted (index deletes belong to
-    the refresh slice).
+    as "collection" (AUTH/NOC/WDN/HSTAR/KIE/... partner discriminator).
+  * IDXDEL SEMANTICS (refresh slice, Dec 2 2026, Mark's confirmed
+    decision: tombstone ledger). A monthly delete notification writes
+    a FIRST-SIGHTING deletion ledger entry ^load("idxdel", <c_id>) =
+    <asof> - the deletion date is bounded by the first file that
+    carried it (the 753-entry lists repeat identically in every
+    monthly regardless of product). Entities and edges are NEVER
+    touched (the superseded-kept doctrine); the OPAC reads none of
+    this today. Tombstones only records this graph holds; an IDXDEL
+    for a record never loaded is a DEFERRED deletion, counted + WARNed
+    (the not-yet-loaded catplus chunks 2-4 case). A later live record
+    with the same c_id revives the record node normally and clears
+    the ledger entry (revival counted).
+  * SHARED-022$l MERGES ARE COUNTED, NEVER SPLIT: when two serial
+    records in one run claim the same ISSN-L key, the second merges
+    onto the existing key by construction (ISSN-L uniqueness; live
+    census 158 keys / 174 merged records at the base load) and the
+    run counts + WARNs the merge; the lineage adjudication is
+    ils/tools/diag_shared_l.py (record-only staff tool).
   * Agents are typed, record-scoped evidence, NOT identities: the
     composite key kind~heading~src:c_id IS the no-identity rule. No
     ^link, no ^linkIdx, no matching, no cross-source identity (the
@@ -546,6 +562,20 @@ def iter_records(stream, source):
 
 # -------------------------------------------------------------- engine writes
 
+def tombstone_idxdel(yottadb, cid, asof):
+    """IDXDEL -> 'tombstoned' | 'repeat' | 'deferred' (the refresh-slice
+    ledger semantics, module docstring). First-sighting: the ledger
+    entry is written only if absent, so the recurring monthly lists
+    churn nothing. The record node itself stays (historical evidence);
+    only the ledger records the deletion."""
+    if yottadb.get(RECORD_GLOBAL, (LOAD_FAMILY, cid)) is None:
+        return "deferred"
+    if yottadb.get(LOAD_GLOBAL, ("idxdel", cid)) is not None:
+        return "repeat"
+    yottadb.set(LOAD_GLOBAL, ("idxdel", cid), asof)
+    return "tombstoned"
+
+
 def apply_record(rec, src, yottadb, rev, version, asof):
     """Write one catalog record's globals; returns a stats dict.
 
@@ -557,7 +587,15 @@ def apply_record(rec, src, yottadb, rev, version, asof):
     """
     stats = {"writes": 0, "skips": 0, "edges": 0, "unresolved": 0,
              "agents": 0, "redirects": 0, "bad_issn": rec["bad_issn"],
-             "bad_issn_l": rec["bad_issn_l"]}
+             "bad_issn_l": rec["bad_issn_l"], "revived": 0}
+
+    # Revival: a live record re-asserts a tombstoned record node; the
+    # deletion ledger entry is cleared (first-sighting bounds the
+    # deletion on the way in, an honest revival clears it on the way
+    # back; revival counted, never silent).
+    if yottadb.get(LOAD_GLOBAL, ("idxdel", rec["cid"])) is not None:
+        yottadb.delete_node(LOAD_GLOBAL, ("idxdel", rec["cid"]))
+        stats["revived"] = 1
 
     def gated_set(name, subs, value):
         if _needs_write(yottadb.get(name, subs), value):
@@ -758,6 +796,9 @@ def main(argv=None):
 
     seen = applied = skipped_own = skipped_idx = writes = skips = 0
     edges = unresolved = agents = redirects = bad_issn = bad_issn_l = 0
+    idx_tomb = idx_repeat = idx_deferred = revived = merged = 0
+    key_owners = {}       # serial key -> first claiming c_id (this run)
+    merged_keys = []      # first (key, first_cid, second_cid) for the WARN
     lccn_map = {}       # serial LCCN -> serial key (this run; the $w
                         # succession leg only - LCCN has no persistent
                         # redirect global, live census 14 shared 010s)
@@ -769,6 +810,13 @@ def main(argv=None):
                 if status == "skip":
                     if kind == "idxdel":
                         skipped_idx += 1
+                        v = tombstone_idxdel(yottadb, payload, asof)
+                        if v == "tombstoned":
+                            idx_tomb += 1
+                        elif v == "repeat":
+                            idx_repeat += 1
+                        else:
+                            idx_deferred += 1
                     else:
                         skipped_own += 1
                     continue
@@ -781,7 +829,15 @@ def main(argv=None):
                 redirects += st["redirects"]
                 bad_issn += st["bad_issn"]
                 bad_issn_l += st["bad_issn_l"]
+                revived += st["revived"]
                 key = st["key"]
+                if (payload["kind"] == "serial"
+                        and not key.startswith("serline:")):
+                    first = key_owners.setdefault(key, payload["cid"])
+                    if first != payload["cid"]:
+                        merged += 1
+                        if len(merged_keys) < 5:
+                            merged_keys.append((key, first, payload["cid"]))
                 if payload["lccn"] and payload["kind"] == "serial":
                     lccn_map.setdefault(payload["lccn"], key)
                 for tag, x, w, t in payload["succession"]:
@@ -842,8 +898,22 @@ def main(argv=None):
               "('%s' does not own their leader pos7; expected in mixed monthlies)"
               % (skipped_own, src))
     if skipped_idx:
-        print("  WARNING: %d IDXDEL records skipped (index deletes belong to "
-              "the refresh slice)" % skipped_idx)
+        print("  idxdel ledger: tombstoned=%d repeat=%d deferred=%d "
+              "(of %d delete notifications)"
+              % (idx_tomb, idx_repeat, idx_deferred, skipped_idx))
+        if idx_deferred:
+            print("  WARNING: %d IDXDEL notifications name records never "
+                  "loaded (deferred deletions, the catplus chunks 2-4 "
+                  "case; they tombstone only if their records ever load "
+                  "and delete again)" % idx_deferred)
+    if revived:
+        print("  revival: %d records re-asserted tombstoned record nodes "
+              "(ledger entries cleared)" % revived)
+    if merged:
+        print("  WARNING: %d serial records merged onto existing ISSN-L "
+              "keys (one key, two c_ids; counted, never split; lineage "
+              "adjudication: ils/tools/diag_shared_l.py) sample=%s"
+              % (merged, merged_keys[:3]))
     if unresolved:
         print("  WARNING: %d headings unresolved against MeSH (kept as "
               "unresolved_heading evidence, no edge possible)" % unresolved)
