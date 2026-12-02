@@ -112,7 +112,7 @@ def _cleanup(ydb, tnt):
     for w in (WID, WID2):
         tnt.delete(CITATION, (w,))
         for t in _prefix(tnt, MESHEDGE, w):
-            tnt.delete(MESHEDGE, tuple(t[:5]))
+            tnt.delete(MESHEDGE, tuple(t[:7]))
 
 
 @pytest.mark.slow
