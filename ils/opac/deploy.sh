@@ -13,7 +13,7 @@ VENV="$REPO_ROOT/.venv"
 UNIT_SRC="$REPO_ROOT/ils/opac/ils-opac.service"
 UNIT_DST="/etc/systemd/system/ils-opac.service"
 ENV_FILE="/etc/ils/opac.env"
-BIND="0.0.0.0"   # guest ufw gates: tailscale0 allowed, default deny else
+BIND="0.0.0.0"   # guest ufw: default deny; 8080 exposed only via the container-host LXD proxy (75-opac-expose.sh)
 PORT=8080
 
 [[ $EUID -eq 0 ]] || { echo "deploy.sh must run as root (sudo)" >&2; exit 1; }
@@ -69,4 +69,4 @@ assert browse == 200, "smoke browse status %d" % browse
 assert staff == 401, "smoke staff status %d" % staff
 print("smoke OK: browse 200, staff 401 without token")
 EOF
-echo "opac deploy complete: ils-opac active on $BIND:$PORT (ufw-gated: tailscale0 only)"
+echo "opac deploy complete: ils-opac active on $BIND:$PORT (guest ufw default-deny; tailnet exposure is 75-opac-expose.sh)"
