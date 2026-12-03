@@ -13,8 +13,10 @@ primary keys are the uniqueness carriers), every create_index call
 is idempotent (the app-schema hook re-runs at every instance boot),
 and the mesh_tree section carries the drop-guard that heals a
 bitten instance (create_index if_not_exists never ALTERS an existing
-index). The live 30-tarantool.sh apply remains the final gate for
-Lua semantics these text asserts cannot reach.
+index), and the guest universe grant is pcall-guarded (re-granting
+the same privileges raises on every boot after the first, the second
+live bite of Dec 3 2026). The live 30-tarantool.sh apply remains the
+final gate for Lua semantics these text asserts cannot reach.
 """
 import os
 import re
@@ -117,4 +119,26 @@ def test_mesh_tree_dui_version_non_unique_fields_2_3_with_guard():
     assert "s8i:drop()" in section, (
         "mesh_tree section must drop a pre-existing unique dui_version "
         "(create_index if_not_exists never alters an existing index)"
+    )
+
+
+def test_guest_grant_is_idempotent_guarded():
+    """The hook re-runs schema.lua at every instance boot, and the bare
+    guest grant RAISED live on the second boot (Dec 3 2026: 'User
+    guest already has read,write,execute access on universe' surfaced
+    as 'meshgraph schema failed' in the instance log, after all spaces
+    were already up). Re-granting the same privileges is NOT a no-op;
+    the grant must be pcall-guarded so every later boot is clean."""
+    text = _read_schema()
+    assert "box.schema.user.grant" in text, (
+        "guest universe grant not found in schema.lua"
+    )
+    assert "pcall(box.schema.user.grant" in text, (
+        "the guest universe grant must be pcall-guarded: re-granting "
+        "the same privileges raises 'already has access' on every boot "
+        "after the first (live bite Dec 3 2026)"
+    )
+    assert "Re-granting is a no-op" not in text, (
+        "the stale 're-granting is a no-op' claim must not come back "
+        "(it is false: re-granting raises)"
     )

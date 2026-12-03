@@ -357,6 +357,20 @@ s8:create_index('dui_version', {
 })
 log.info('schema: mesh_tree space ready (tree_no+dui+version PK; dui+version tree; rebuild-backed serving slice)')
 
--- Phase 1 loopback-only auth (see header). Re-granting is a no-op.
-box.schema.user.grant('guest', 'read,write,execute', 'universe')
-log.info('schema: guest granted read,write,execute on universe (Phase 1 loopback posture)')
+-- Phase 1 loopback-only auth (see header). Re-granting the same
+-- universe privileges RAISES, it is not a no-op (found live Dec 3
+-- 2026: the FIRST boot's grant stuck, and every later boot errored
+-- 'meshgraph schema failed: User guest already has read,write,
+-- execute access on universe' from the hook's pcall - after all
+-- spaces were already up, so the damage stayed cosmetic, but a
+-- failing last statement would mask any real failure after it and
+-- poisons the log with a false failure on every restart). The hook
+-- re-runs at every instance boot, so the grant is pcall-guarded the
+-- same way every create_index carries if_not_exists.
+local ok, gerr = pcall(box.schema.user.grant, 'guest',
+  'read,write,execute', 'universe')
+if ok then
+  log.info('schema: guest granted read,write,execute on universe (Phase 1 loopback posture)')
+else
+  log.info('schema: guest universe grant already in force (' .. tostring(gerr) .. ')')
+end

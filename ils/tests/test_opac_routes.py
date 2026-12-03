@@ -55,19 +55,28 @@ def test_absent_tree_returns_empty_not_error(client):
 
 def test_tree_route_answers_live_descriptor(client):
     """Queue item 7: /opac/tree/<tree number> on the live hierarchy.
-    D009157 Myasthenia Gravis sits at C10.114 (the pilot-plan anchor
-    fact, live in the release-2026 corpus once the tree slice loads):
-    the subtree answer must contain the descriptor at its own tree
-    number, as-of the release in force."""
+    D009157 Myasthenia Gravis sits at C10.114.656 among six tree
+    numbers. ANCHOR CORRECTED BY THE LIVE LOAD (Dec 3 2026): the
+    pilot-plan's recorded bare C10.114 was wrong - C10.114 is the
+    parent category (Neuromuscular Junction Diseases), MG's own
+    number is C10.114.656; the first live run of these tests caught
+    it. The parent's subtree answer must contain the descriptor at
+    its own tree number, as-of the release in force."""
     r = client.get("/opac/tree/C10.114", params={"version": "2026"})
     assert r.status_code == 200, r.text
     body = r.json()
     assert body["root"] == "C10.114"
     hits = [x for x in body["results"] if x["dui"] == "D009157"]
-    assert hits, ("the live MG descriptor (D009157, tree C10.114) is "
-                  "missing from its own subtree answer")
-    assert hits[0]["tree_no"] == "C10.114"
-    assert hits[0]["term"] == "Myasthenia Gravis"
+    assert hits, ("the live MG descriptor (D009157, tree C10.114.656) "
+                  "is missing from its parent-category subtree answer")
+    assert any(x["tree_no"] == "C10.114.656" for x in hits), hits
+    assert all(x["term"] == "Myasthenia Gravis" for x in hits), hits
+    own = client.get("/opac/tree/C10.114.656", params={"version": "2026"})
+    assert own.status_code == 200, own.text
+    obody = own.json()
+    assert obody["root"] == "C10.114.656"
+    assert any(x["dui"] == "D009157" and x["tree_no"] == "C10.114.656"
+               for x in obody["results"]), obody["results"]
 
 
 def test_tree_route_malformed_is_rejected(client):
@@ -85,7 +94,7 @@ def test_browse_carries_tree_numbers(client):
     results = r.json()["results"]
     assert results, "absent D009157 descriptor row"
     assert "tree" in results[0]
-    assert "C10.114" in results[0]["tree"], results[0]["tree"]
+    assert "C10.114.656" in results[0]["tree"], results[0]["tree"]
 
 
 def test_facet_qual_malformed_is_rejected(client):
