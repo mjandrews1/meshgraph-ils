@@ -626,6 +626,26 @@ def parse_record(elem, source):
     return "ok", kind, rec
 
 
+def _tail_is_record_boundary(stream, _n=65536):
+    """True if the stream's final non-whitespace bytes close a record.
+
+    The eof gate (iter_records) uses this to tell a source-side
+    truncation at a CLEAN record boundary (every record complete, the
+    root tag simply never closed) from a mid-record cut (a partial
+    final record: a damaged file or an incomplete download - still an
+    abort). Non-seekable streams are conservatively NOT clean.
+    """
+    try:
+        size = stream.seek(0, 2)
+        if not isinstance(size, int):
+            return False
+        stream.seek(max(0, size - _n))
+        tail = stream.read(_n)
+    except (OSError, ValueError, AttributeError):
+        return False
+    return re.search(rb"</[^<>]*record>[ \t\r\n]*$", tail) is not None
+
+
 def iter_records(stream, source):
     """Stream parsed records from a MARCXML byte stream.
 
@@ -633,24 +653,44 @@ def iter_records(stream, source):
     here at the parse contract (a c_id re-encountered across files of
     one run is idempotent under the churn gates, never an abort).
     elem.clear() after every record: the serfile base is 625MB.
+    A stream whose final bytes close a record but whose root element
+    never closes yields a final ("eof", "eof-no-root-close", <err>)
+    marker AFTER the last record (counted by the caller, never an
+    abort); a cut anywhere inside a record still aborts.
     """
     if source not in SOURCES:
         raise ValueError("unknown source %r (expected one of %s)" % (source, SOURCES))
     seen = set()
-    for _event, elem in ET.iterparse(stream, events=("end",)):
-        if _local(elem.tag) != "record":
-            continue
-        try:
-            status, kind, payload = parse_record(elem, source)
-            if status == "ok":
-                if payload["cid"] in seen:
-                    raise ValueError(
-                        "duplicate 001 %s within one stream (trusted source, aborting)"
-                        % payload["cid"])
-                seen.add(payload["cid"])
-        finally:
-            elem.clear()
-        yield status, kind, payload
+    try:
+        for _event, elem in ET.iterparse(stream, events=("end",)):
+            if _local(elem.tag) != "record":
+                continue
+            try:
+                status, kind, payload = parse_record(elem, source)
+                if status == "ok":
+                    if payload["cid"] in seen:
+                        raise ValueError(
+                            "duplicate 001 %s within one stream (trusted source, aborting)"
+                            % payload["cid"])
+                    seen.add(payload["cid"])
+            finally:
+                elem.clear()
+            yield status, kind, payload
+    except ET.ParseError as exc:
+        # LIVE DATA FACT (Dec 3 2026): catplusbase4of4.2026.marcxml.xml,
+        # the NLM lease file itself, ends after a complete </record>
+        # with NO closing root tag (on-disk bytes verified against the
+        # server Content-Length 309060489 / ETag "126be389-6488653a2682d"
+        # at fetch time). Every record was already yielded above; the
+        # root never closing loses nothing. Same class as the 022 $l
+        # and 6XX-no-$a gates: a trusted-source assumption (well-formed
+        # XML) disproven by the real corpus - counted, WARNed, never an
+        # abort. A mid-record cut fails the tail check and still aborts
+        # (that is a damaged file, not a corpus fact).
+        if _tail_is_record_boundary(stream):
+            yield "eof", "eof-no-root-close", str(exc)
+            return
+        raise
 
 
 # -------------------------------------------------------------- engine writes
@@ -950,6 +990,8 @@ def main(argv=None):
     edges = unresolved = agents = redirects = bad_issn = bad_issn_l = 0
     qual_edges = unresolved_sub = nonallowable = missing = 0
     idx_tomb = idx_repeat = idx_deferred = revived = merged = 0
+    eof_no_root = 0    # streams whose root tag never closed (live fact:
+                       # catplusbase4of4.2026, the lease file itself)
     key_owners = {}       # serial key -> first claiming c_id (this run)
     merged_keys = []      # first (key, first_cid, second_cid) for the WARN
     lccn_map = {}       # serial LCCN -> serial key (this run; the $w
@@ -959,6 +1001,11 @@ def main(argv=None):
     for path in args.file:
         with _open_stream(path) as stream:
             for status, kind, payload in iter_records(stream, src):
+                if status == "eof":
+                    # source-side truncation at a clean record boundary;
+                    # the marker carries the parser's error text
+                    eof_no_root += 1
+                    continue
                 seen += 1
                 if status == "skip":
                     if kind == "idxdel":
@@ -1059,6 +1106,12 @@ def main(argv=None):
         print("  WARNING: %d dirty 022$l values ignored (records fell back "
               "to local serline:<c_id> keys; live fact from the full "
               "serfilebase.2026 load)" % bad_issn_l)
+    if eof_no_root:
+        print("  WARNING: %d MARCXML stream(s) ended without the closing "
+              "root tag at a clean record boundary (source-side truncation "
+              "of the lease file itself, download verified byte-exact "
+              "upstream; every record kept, never an abort; live fact: "
+              "catplusbase4of4.2026)" % eof_no_root)
     if skipped_own:
         print("  WARNING: %d records skipped by the leader-source ownership rule "
               "('%s' does not own their leader pos7; expected in mixed monthlies)"

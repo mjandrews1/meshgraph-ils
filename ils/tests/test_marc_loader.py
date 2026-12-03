@@ -335,6 +335,44 @@ def test_gzip_stream_accepted():
     assert sum(1 for s, k, p in got if s == "ok") == 5
 
 
+def test_source_file_missing_root_close_counted_not_fatal():
+    """LIVE FACT (Dec 3 2026): catplusbase4of4.2026.marcxml.xml - the NLM
+    lease file itself, byte-exact against the server Content-Length -
+    ends after a complete </record> with no closing root tag. Every
+    record parses and is yielded FIRST; the stream then yields the
+    eof-no-root-close marker instead of raising (counted by main,
+    WARNed, never an abort)."""
+    mod = _loader()
+    xml = ('<collection xmlns="http://www.loc.gov/MARC21/slim">'
+           + _synth(("245", "0", "0", [("a", "T.")]),
+                    leader="00763cam a2200289   4500")
+           + _synth(("245", "0", "0", [("a", "T2.")]), cid="1000002",
+                    leader="00763cam a2200289   4500"))
+    rows = list(mod.iter_records(io.BytesIO(xml.encode("utf-8")), "catline"))
+    assert [r[0] for r in rows] == ["ok", "ok", "eof"]
+    assert [r[2]["cid"] for r in rows[:2]] == ["1000001", "1000002"]
+    assert rows[2][1] == "eof-no-root-close"
+    assert "no element found" in rows[2][2]
+
+
+def test_mid_record_truncation_still_aborts():
+    """A stream cut INSIDE a record (damaged file, incomplete download)
+    stays a trusted-source abort: only the clean-boundary,
+    missing-root-close shape is softened. The cut removes exactly the
+    final </record>, so the tail ends at a datafield close."""
+    import xml.etree.ElementTree as ET
+    mod = _loader()
+    full = _synth(("245", "0", "0", [("a", "T.")]),
+                  ("650", " ", "2", [("a", "Cognition"), ("x", "physiology")]))
+    xml = ('<collection xmlns="http://www.loc.gov/MARC21/slim">'
+           + full[:full.rindex("</record>")])
+    try:
+        list(mod.iter_records(io.BytesIO(xml.encode("utf-8")), "catline"))
+        raise AssertionError("mid-record truncation must abort")
+    except ET.ParseError:
+        pass
+
+
 def test_qualifier_leaf_writes_and_evidence():
     # Item 13 write path over the fake engine: bare edge first, depth-4
     # leaf value "unrated" (named constant - MARC has no major-topic
@@ -877,6 +915,29 @@ def test_main_end_to_end_shared_l_merge_warn(capsys, tmp_path):
     assert ydb.get("^entity", ("serial", "1111-2222")) is not None
     assert ydb.get("^record", ("marc", "2000001")) is not None
     assert ydb.get("^record", ("marc", "2000002")) is not None
+
+
+def test_main_end_to_end_missing_root_close_warn(tmp_path, capsys):
+    """Full main() rehearsal of the catplusbase4of4 live shape: the file
+    ends after a complete </record> with no root close; every record
+    applies, the run exits 0, and the summary carries the
+    source-side-truncation WARNING."""
+    mod = _loader()
+    ydb = FakeYDB()
+    ydb.set("^load", ("mesh", "release"), "2026")
+    path = tmp_path / "chunk4.xml"
+    path.write_bytes(
+        ('<collection xmlns="http://www.loc.gov/MARC21/slim">'
+         + _synth(("245", "0", "0", [("a", "Boundary work.")]),
+                  leader="00763cam a2200289   4500")).encode("utf-8"))
+    rc, out = _main_run(mod, ydb, ["--source", "catline", "--file", str(path)],
+                        capsys)
+    assert rc == 0
+    assert "seen=1 applied=1 skipped-owner=0 skipped-idxdel=0" in out
+    assert ("WARNING: 1 MARCXML stream(s) ended without the closing root "
+            "tag at a clean record boundary") in out
+    # the record really applied (churn-safe: the node exists)
+    assert ydb.get("^record", ("marc", "1000001")) is not None
 
 
 # -------------------------------------- cross-owned 001s (live Dec 2 2026)
