@@ -44,6 +44,13 @@ WID2 = "catline:ILSTESTW"  # MARC-shaped sentinel (no year attr)
 CITATION = "citation"
 MESHEDGE = "mesh_edge"
 
+# Primary-key part counts, the canonical shapes asserted in
+# test_catalog_shapes_are_globals_faithful: citation (work_id, ...),
+# mesh_edge (node, dui, ver, qual, status, verdict, link_id). Used by
+# _space_digest's keyset pagination.
+_PK_PARTS = {CITATION: 1, MESHEDGE: 7}
+_DIGEST_BATCH = 10000
+
 
 @pytest.fixture
 def daemon_mod():
@@ -62,13 +69,39 @@ def daemon_mod():
 
 
 def _space_digest(tnt, space):
-    """Canonical sha256 over every tuple, primary-key order (identical
-    to test_rebuild_identity._space_digest so the layers cannot drift)."""
+    """Canonical sha256 over every tuple, primary-key order (the same
+    value test_rebuild_identity._space_digest computes, so the layers
+    cannot drift; same order Connection.select walks, same repr(t)
+    hashing).
+
+    LIVE DATA FACT (Dec 3 2026, the catplusbase chunks-234 load): at
+    1.17M citation / 4.77M mesh_edge tuples a keyless full-space select
+    overflows the client-side msgpack unpacker (BufferFull, the >100MB
+    response; the suite proved the identity at 600k tuples and then the
+    corpus tripled). Keyset pagination in primary-key order - the wire
+    is chunked, the digest is not. The page key is a FULL primary key
+    (a prefix would skip tuples sharing the prefix), and the exact-
+    multiple edge is handled by the trailing empty-page break.
+    """
+    from tarantool.const import ITERATOR_GT
+
     digest = hashlib.sha256()
     count = 0
-    for t in tnt.select(space):
-        digest.update(repr(tuple(t)).encode())
-        count += 1
+    key = None
+    while True:
+        if key is None:
+            rows = tnt.select(space, limit=_DIGEST_BATCH)
+        else:
+            rows = tnt.select(space, key, iterator=ITERATOR_GT,
+                              limit=_DIGEST_BATCH)
+        if not rows:
+            break
+        for t in rows:
+            digest.update(repr(tuple(t)).encode())
+            count += 1
+        if len(rows) < _DIGEST_BATCH:
+            break
+        key = tuple(rows[-1][:_PK_PARTS[space]])
     return count, digest.hexdigest()
 
 
