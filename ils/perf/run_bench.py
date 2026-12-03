@@ -28,9 +28,17 @@ Phase 1 honest scope - only the layers that exist are measured:
   netbox_rtt    tarantool python client ping() RTT, guest loopback
                 127.0.0.1:3301, the same connection posture as the
                 sync daemon and the tests.
-Bands with no serving layer yet (opac_browse, facet_count, fts_title,
-rebuild_mesh_edge, loader_rate) are absent from the model file on
-purpose; they join when their layer exists.
+  opac_browse   end-to-end HTTP GET of /opac/mesh/D004679 over guest
+                loopback (OPAC_URL), fresh TCP per request, warm - the
+                posture of the Dec 3 curl evidence runs (0.9-3.0ms at
+                4.77M edges). Measured against the PILOT python serving
+                tier (serve.py); re-baselines when the Lua serving layer
+                lands, per the Nov 25 design.
+  facet_count   same posture on /opac/facet/D004679 (the facet walk).
+Bands with no layer yet (fts_title, rebuild_mesh_edge, loader_rate)
+are absent from the model file on purpose; they join when their layer
+exists. A probe shipping ahead of its model band is inert: run()
+iterates the MODEL's bands, so the harness can land first.
 
 Series contract (ils_perf.prom, scraped via the container:9101 proxy):
   meshgraph_perf_run_success   1 when every probe ran and records landed
@@ -53,6 +61,7 @@ import os
 import sys
 import time
 import traceback
+import urllib.request
 
 import tarantool
 import yottadb
@@ -66,6 +75,10 @@ FFI_GET_GLOBAL = "^syncState"  # a live global (daemon checkpoint)
 FFI_GET_SUBS = ("mesh",)
 TNT_HOST = os.environ.get("TNT_HOST", "127.0.0.1")
 TNT_PORT = int(os.environ.get("TNT_PORT", "3301"))
+OPAC_URL = os.environ.get("OPAC_URL", "http://127.0.0.1:8080")
+OPAC_PROBE_DUI = "D004679"  # the acceptance descriptor, live in every load
+OPAC_WARMUP = 5             # the bands are the WARM numbers by name
+OPAC_TIMEOUT_S = 10.0       # a hung OPAC is an honest failure, not a hung cron
 
 
 def _uptime_seconds() -> float:
@@ -118,7 +131,47 @@ def probe_netbox_rtt(n):
     return samples
 
 
-PROBES = {"ffi_get_warm": probe_ffi_get_warm, "netbox_rtt": probe_netbox_rtt}
+def _opac_get(path):
+    """One GET, fresh TCP per request (urllib opens a new connection
+    each call) - the recorded curl-evidence posture. Non-200 and empty
+    bodies raise: an unhealthy route is an honest run failure, never a
+    fast sample."""
+    url = OPAC_URL.rstrip("/") + path
+    with urllib.request.urlopen(url, timeout=OPAC_TIMEOUT_S) as resp:
+        body = resp.read()
+    if not body:
+        raise ValueError("empty response from %s" % url)
+
+
+def _probe_opac_route(path, n):
+    """n timed end-to-end GETs of one OPAC route (read-only), warmup
+    first: the bands are the WARM numbers by name."""
+    for _ in range(OPAC_WARMUP):
+        _opac_get(path)
+    samples = []
+    for _ in range(n):
+        t0 = time.perf_counter_ns()
+        _opac_get(path)
+        samples.append((time.perf_counter_ns() - t0) / 1000.0)
+    return samples
+
+
+def probe_opac_browse(n):
+    """n timed end-to-end GETs of the browse route (read-only)."""
+    return _probe_opac_route("/opac/mesh/" + OPAC_PROBE_DUI, n)
+
+
+def probe_facet_count(n):
+    """n timed end-to-end GETs of the facet route (read-only)."""
+    return _probe_opac_route("/opac/facet/" + OPAC_PROBE_DUI, n)
+
+
+PROBES = {
+    "ffi_get_warm": probe_ffi_get_warm,
+    "netbox_rtt": probe_netbox_rtt,
+    "opac_browse": probe_opac_browse,
+    "facet_count": probe_facet_count,
+}
 
 
 def _write_prom(body, ts, success):
