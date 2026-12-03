@@ -1,5 +1,5 @@
 {
-  "model_rev": "pilot-2026-11-29",
+  "model_rev": "pilot-2026-12-03",
   "contract": "HUMAN-REVISED ONLY (Nov 25 design): never auto-fit, never machine-edited; 3 consecutive REDs = model-or-system drift, a human updates a band with a written why. Pilot bands are WIDE ON PURPOSE: pilot green is not full-scale confidence.",
   "bands": {
     "ffi_get_warm": {
@@ -13,7 +13,19 @@
       "typ_p50_us": 300,
       "max_p95_us": 800,
       "n": 100
+    },
+    "opac_browse": {
+      "measured_layer": "End-to-end HTTP GET /opac/mesh/D004679 over guest loopback, fresh TCP per request, warm; the PILOT python serving tier (serve.py). HUMAN-REVISED 2026-12-03 (Mark): bands tightened deliberately below the Nov 25 capacity model (1-10ms typ / 10ms max) to sit closer to live actuals - recorded evidence 0.88ms typ at 1.9M edges (Dec 3 baseline), 2.9ms cold first hit / ~1.0-1.7ms warm at 4.77M edges (Dec 3 close). Re-baseline when the Lua serving layer lands.",
+      "typ_p50_us": 5000,
+      "max_p95_us": 10000,
+      "n": 50
+    },
+    "facet_count": {
+      "measured_layer": "End-to-end HTTP GET /opac/facet/D004679 over guest loopback, fresh TCP per request, warm; the PILOT python serving tier (serve.py). HUMAN-REVISED 2026-12-03 (Mark): bands tightened deliberately below the Nov 25 capacity model (10-100ms typ / 200ms max) around the pilot tier - recorded evidence ~0.96ms typ at 1.9M edges, ~1.0-1.7ms warm at 4.77M edges. Re-baseline when the Lua serving layer lands.",
+      "typ_p50_us": 10000,
+      "max_p95_us": 50000,
+      "n": 50
     }
   },
-  "not_measurable_yet": ["opac_browse", "facet_count", "fts_title", "rebuild_mesh_edge", "loader_rate"]
+  "not_measurable_yet": ["fts_title", "rebuild_mesh_edge", "loader_rate"]
 }
