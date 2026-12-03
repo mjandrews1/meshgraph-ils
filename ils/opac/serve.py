@@ -19,15 +19,22 @@ HEAD, deliberately, so the contract stays one verb):
       completes when tree numbers land (the mesh loader writes
       ^entity("mesh",dui) = preferred term only today).
 
-  GET /opac/facet/<dui>[?version=][&status=]
+  GET /opac/facet/<dui>[?version=][&status=][&qual=<QUI>]
       200 {"dui": d, "version": v, "status_filter": s,
-           "results": [{"work_id","status"}]}
+           "qual_filter": q, "results": [{"work_id","status"}]}
       mesh_edge rows via the dui_version TREE index. Default population
       is DEFAULT_INDEXED (fail-closed allowlist: medline_indexed +
       catalog_indexed). ?status=all widens to everything; ?status=<x>
       narrows to exactly x; an unknown status matches nothing (fail
       closed, never silently widens). version optional: latest version
       present in mesh_edge for that dui.
+      ?qual=<QUI> (item-13 queue item 5): narrows the one-row-per-work
+      facet to works whose heading carries that qualifier refinement
+      (a depth-4 leaf) at the SAME resolved version - the descriptor
+      row still surfaces with its own status; qualifier rows never
+      surface as results. Composes with ?status= and ?version=. A
+      malformed QUI (not Q + 6-9 digits) is a 400, never silently
+      ignored and never fail-open.
 
   GET /opac/serial/<form>
       200 {"key": k, "title": t, "succession": [{"seq","tag","to",
@@ -74,6 +81,7 @@ import hmac
 import json
 import logging
 import os
+import re
 import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -98,6 +106,9 @@ KNOWN_SPACES = frozenset({
 MESH_DESC_SPACE = "mesh_desc"
 MESH_EDGE_SPACE = "mesh_edge"
 MESH_EDGE_DUI_INDEX = "dui_version"
+# Qualifier-UI shape (the loader's own MESH_QUI_RE canon): the ?qual=
+# gate accepts exactly this and nothing else.
+MESH_QUI_RE = re.compile(r"^Q\d{6,9}$")
 SERIAL_SPACE = "serial"
 SUCCESSION_SPACE = "succession"
 ISSN_REDIRECT_SPACE = "issn_redirect"
@@ -222,15 +233,25 @@ def browse(db, dui, version):
     return 200, {"version": ver, "results": results}
 
 
-def facet(db, dui, version, status):
+def facet(db, dui, version, status, qual=""):
     """GET /opac/facet/<dui>: mesh_edge rows for one descriptor.
 
     Item-13 shape: qualifier rows (qual != "") are per-heading
     refinements; the facet stays one row per work, so only descriptor
-    rows (qual == "") are counted, whose status is the bare edge's."""
-    rows = _rows(db.select(MESH_EDGE_SPACE, (dui,),
-                            index=MESH_EDGE_DUI_INDEX))
-    rows = [t for t in rows if t[3] == ""]
+    rows (qual == "") are counted, whose status is the bare edge's.
+
+    ?qual=<QUI> (queue item 5): narrows the work set to works carrying
+    that depth-4 leaf at the SAME resolved version (the loader's
+    parent-by-construction guarantee means a version that carries any
+    qual leaf also carries the descriptor rows). The descriptor row
+    still surfaces - one row per work - and the qualifier rows never
+    surface as results. Malformed QUI -> 400 (fail loud, never a
+    silent ignore)."""
+    if qual and not MESH_QUI_RE.match(qual):
+        return 400, {"error": "bad qualifier"}
+    all_rows = _rows(db.select(MESH_EDGE_SPACE, (dui,),
+                                index=MESH_EDGE_DUI_INDEX))
+    rows = [t for t in all_rows if t[3] == ""]
     if not version:
         version = max((t[2] for t in rows), default="")
     rows = [t for t in rows if t[2] == version]
@@ -242,11 +263,19 @@ def facet(db, dui, version, status):
     else:
         status_filter = "default-indexed"
         rows = [t for t in rows if t[4] in DEFAULT_INDEXED]
+    if qual:
+        # works carrying the refinement leaf at the resolved version;
+        # the qualifier row's own status never surfaces (the descriptor
+        # row's status does)
+        qworks = {t[0] for t in all_rows
+                  if t[3] == qual and t[2] == version}
+        rows = [t for t in rows if t[0] in qworks]
     results = [{"work_id": t[0], "status": t[4]} for t in rows[:RESULT_CAP]]
     return 200, {
         "dui": dui,
         "version": version,
         "status_filter": status_filter,
+        "qual_filter": qual,
         "results": results,
     }
 
@@ -333,7 +362,8 @@ def route(path_and_query, auth_header):
     if len(segs) == 3 and segs[0] == "opac" and segs[1] == "mesh":
         return browse(db, segs[2], _one(qs, "version"))
     if len(segs) == 3 and segs[0] == "opac" and segs[1] == "facet":
-        return facet(db, segs[2], _one(qs, "version"), _one(qs, "status"))
+        return facet(db, segs[2], _one(qs, "version"),
+                    _one(qs, "status"), _one(qs, "qual"))
     if len(segs) == 3 and segs[0] == "opac" and segs[1] == "serial":
         return serial(db, segs[2])
     if (len(segs) == 4 and segs[0] == "staff" and segs[1] == "space"

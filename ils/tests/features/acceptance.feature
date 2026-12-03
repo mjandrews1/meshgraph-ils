@@ -31,6 +31,16 @@ Feature: Phase 2 acceptance criteria
     Then only the indexed population is returned
     And every result carries its indexing status
 
+  Scenario: Qualifier facet narrows to the works carrying the refinement
+    Given a work carries a qualifier refinement under MeSH release 2026
+    When the facet is queried with that qualifier filter
+    Then only works carrying the refinement at that version are returned
+
+  Scenario: Qualifier facet rejects malformed qualifiers
+    Given a work carries a qualifier refinement under MeSH release 2026
+    When the facet is queried with a malformed qualifier
+    Then the request is rejected as a bad qualifier
+
   # Engine layer (Gherkin promotion, Dec 1 2026): the same properties
   # verified directly against the live globals through the conftest
   # engine fixtures (ydb/tnt/mumps). These go green as their slices land

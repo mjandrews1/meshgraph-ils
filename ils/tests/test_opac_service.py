@@ -99,6 +99,14 @@ def _stub_data():
             ("w3", "D000001", "2026", "", "never_indexed", "", ""),
             # D000001 in an older version: default must pick 2026.
             ("w1", "D000001", "2025", "", "medline_indexed", "", ""),
+            # ?qual= (queue item 5): w2 carries methods at the default
+            # version 2026; w1 carries methods ONLY at 2025 (the
+            # version-scoping bite: a qual leaf must not leak across
+            # versions).
+            ("w2", "D000001", "2026", "Q000379",
+             "catalog_indexed", "minor", ""),
+            ("w1", "D000001", "2025", "Q000379",
+             "medline_indexed", "minor", ""),
             # Cap: 1001 descriptor rows on DCAP (row 1001 must never
             # surface), plus a qualifier row that must not consume the
             # cap either (the facet filters qual != "" first).
@@ -347,3 +355,55 @@ def test_unknown_path_404_and_non_get_405(base_url):
                                  method=method)
         assert status == 405, method
         assert allow == "GET"
+
+
+def test_facet_qual_filter_narrows_to_refinement_works(base_url):
+    """Queue item 5: ?qual=<QUI> keeps the one-row-per-work facet shape
+    but narrows it to works carrying that depth-4 leaf at the SAME
+    resolved version. The descriptor row still surfaces (its own
+    status), the qualifier row's own status never does, and a leaf
+    from another version never leaks."""
+    # w1 carries Q000000981 at 2026; w2 does not -> only w1, with the
+    # descriptor row's status.
+    status, obj, _ = _jget(base_url, "/opac/facet/D000001?qual=Q000000981")
+    assert status == 200
+    assert obj["qual_filter"] == "Q000000981"
+    assert obj["version"] == "2026"
+    assert {(r["work_id"], r["status"]) for r in obj["results"]} == \
+        {("w1", "medline_indexed")}
+    # w2 carries Q000379 at 2026; w1's Q000379 leaf is at 2025 and must
+    # not leak across versions (the version-scoping bite).
+    _, obj, _ = _jget(base_url, "/opac/facet/D000001?qual=Q000379")
+    assert {(r["work_id"], r["status"]) for r in obj["results"]} == \
+        {("w2", "catalog_indexed")}
+    # composes with status: medline-only narrows w2 away entirely.
+    _, obj, _ = _jget(
+        base_url, "/opac/facet/D000001?qual=Q000379&status=medline_indexed")
+    assert obj["results"] == []
+    assert obj["status_filter"] == "medline_indexed"
+    assert obj["qual_filter"] == "Q000379"
+    # status=all composes the other way: w2 surfaces, never w1.
+    _, obj, _ = _jget(
+        base_url, "/opac/facet/D000001?qual=Q000379&status=all")
+    assert {r["work_id"] for r in obj["results"]} == {"w2"}
+    # the found work at its own version: w1's 2025 leaf answers at 2025.
+    _, obj, _ = _jget(
+        base_url, "/opac/facet/D000001?version=2025&qual=Q000379")
+    assert {(r["work_id"], r["status"]) for r in obj["results"]} == \
+        {("w1", "medline_indexed")}
+
+
+def test_facet_qual_rejects_malformed_shapes(base_url):
+    """A ?qual= that is not a QUI (Q + 6-9 digits) is a 400 with a named
+    error - never silently ignored, never fail-open. An EMPTY qual
+    behaves as absent (the pre-filter population, qual_filter "")."""
+    for bad in ("methods", "Q99", "Q000379x", "q000379", "Q-000379"):
+        status, obj, _ = _jget(base_url, "/opac/facet/D000001?qual=" + bad)
+        assert status == 400, (bad, status, obj)
+        assert obj == {"error": "bad qualifier"}
+    # empty value = absent: full default population, filter echoed "".
+    status, obj, _ = _jget(base_url, "/opac/facet/D000001?qual=")
+    assert status == 200
+    assert obj["qual_filter"] == ""
+    assert {(r["work_id"], r["status"]) for r in obj["results"]} == \
+        {("w1", "medline_indexed"), ("w2", "catalog_indexed")}

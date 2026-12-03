@@ -846,3 +846,111 @@ def engine_never_indexed_no_edges(engine_ctx, ydb):
         f"{violators} of {checked} never_indexed citations carry mesh "
         "edges: indexing populations mixed"
     )
+
+
+# --- Scenario: Qualifier facet narrows to the works carrying the refinement
+#
+# Queue item 5 (Dec 3 2026): the ?qual=<QUI> filter on the facet route.
+# The Given mirrors the as-of finder one level deeper - a depth-4 qual
+# leaf on a dui whose descriptor rows fit the result window (the cap
+# could otherwise hide the truth, the as-of scenario's lesson) - and
+# the Then verifies EVERY returned work carries the leaf in the
+# engine, so the scenario proves narrowing, never widening.
+
+@given("a work carries a qualifier refinement under MeSH release 2026")
+def work_with_qual_refinement(engine_ctx, ydb, tnt):
+    release = _get(ydb, "^load", ("mesh", "release"))
+    if not release:
+        pytest.skip("no MeSH release in force (run the MeSH load first)")
+    edge = None
+    scanned = 0
+    for wid in _walk(ydb, "^meshEdge", ()):
+        for dui in _walk(ydb, "^meshEdge", (wid,)):
+            scanned += 1
+            if scanned >= 500:
+                break
+            for ver in _walk(ydb, "^meshEdge", (wid, dui)):
+                if ver != release:
+                    continue
+                for qui in _walk(ydb, "^meshEdge", (wid, dui, ver)):
+                    rows = tnt.select("mesh_edge", (dui,), index="dui_version",
+                                      limit=1001)
+                    # item-13: the facet counts descriptor rows only
+                    rows = [t for t in rows if t[3] == ""]
+                    if len(rows) > 1000:
+                        continue  # cap could hide the edge
+                    edge = (wid, dui, ver, qui)
+                    break
+                if edge:
+                    break
+            if edge or scanned >= 500:
+                break
+        if edge or scanned >= 500:
+            break
+    if not edge:
+        pytest.skip(
+            "no qualifier leaf on a dui within the result window "
+            "(run the MARC/PubMed loads first)"
+        )
+    wid, dui, ver, qui = edge
+    engine_ctx.update(qual_wid=wid, qual_dui=dui, qual_ver=ver, qual_qui=qui)
+
+
+@when("the facet is queried with that qualifier filter")
+def facet_queried_with_qual(engine_ctx):
+    with _client_or_skip() as client:
+        r = _route_or_skip(
+            client, "/opac/facet/" + engine_ctx["qual_dui"],
+            {"version": engine_ctx["qual_ver"],
+             "qual": engine_ctx["qual_qui"], "status": "all"})
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert body["qual_filter"] == engine_ctx["qual_qui"], (
+            "the facet answer must echo the qualifier filter it applied"
+        )
+        engine_ctx["qual_body"] = body
+
+
+@then("only works carrying the refinement at that version are returned")
+def qual_results_all_carry_leaf(engine_ctx, ydb):
+    body = engine_ctx["qual_body"]
+    # the finder guaranteed the dui fits the window, so the filtered
+    # answer is uncapped: EVERY result must carry the leaf in the
+    # engine - the filter narrows, never widens, never fabricates
+    for r_ in body["results"]:
+        leaf = _get(ydb, "^meshEdge",
+                    (r_["work_id"], engine_ctx["qual_dui"],
+                     engine_ctx["qual_ver"], engine_ctx["qual_qui"]))
+        assert leaf is not None, (
+            f"work {r_['work_id']} surfaced without the "
+            f"{engine_ctx['qual_qui']} leaf - the filter widened"
+        )
+    hits = [r_ for r_ in body["results"]
+            if r_["work_id"] == engine_ctx["qual_wid"]]
+    assert hits, (
+        f"the found work {engine_ctx['qual_wid']} is missing from the "
+        f"filtered facet answer for {engine_ctx['qual_dui']}"
+    )
+
+
+@when("the facet is queried with a malformed qualifier")
+def facet_queried_malformed_qual(engine_ctx):
+    with _client_or_skip() as client:
+        r = _route_or_skip(
+            client, "/opac/facet/" + engine_ctx["qual_dui"],
+            {"qual": "methods"})
+        assert r.status_code == 400, (
+            f"a malformed qualifier must be a 400, got {r.status_code}: "
+            f"{r.text!r}"
+        )
+        assert r.json() == {"error": "bad qualifier"}, (
+            "the 400 must name the bad qualifier, never a generic error"
+        )
+
+
+@then("the request is rejected as a bad qualifier")
+def malformed_qual_rejected(engine_ctx):
+    # the When already asserted the 400 + the named error (the route
+    # rejects before any engine work); this step exists so the scenario
+    # reads as the contract: malformed qualifier never returns rows
+    assert engine_ctx.get("qual_body") is None

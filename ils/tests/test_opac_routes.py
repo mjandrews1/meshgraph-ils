@@ -48,6 +48,34 @@ def test_absent_tree_returns_empty_not_error(client):
     assert r.json()["results"] == []
 
 
+def test_facet_qual_malformed_is_rejected(client):
+    """Queue item 5: a ?qual= that is not a QUI shape is a 400 with a
+    named error - through the real route, never a silent ignore."""
+    r = client.get("/opac/facet/D009157", params={"qual": "methods"})
+    assert r.status_code == 400, r.text
+    assert r.json() == {"error": "bad qualifier"}
+
+
+def test_facet_qual_narrows_never_widens(client):
+    """Queue item 5 narrowing property on live data: D003695 + Q000379
+    is census-proven live (951 methods pairs, catline, Dec 3 2026), so
+    the filtered facet must be a NON-EMPTY subset of the unfiltered
+    one - the filter narrows, never widens, never fabricates."""
+    base = client.get("/opac/facet/D003695", params={"status": "all"})
+    assert base.status_code == 200, base.text
+    r = client.get("/opac/facet/D003695",
+                   params={"status": "all", "qual": "Q000379"})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["qual_filter"] == "Q000379"
+    got = {(x["work_id"], x["status"]) for x in body["results"]}
+    base_got = {(x["work_id"], x["status"])
+                for x in base.json()["results"]}
+    assert got, ("census-proven live leaf (951 methods pairs on "
+                 "D003695) answered empty")
+    assert got <= base_got, "qual filter must narrow, never widen"
+
+
 def test_result_window_is_hard_capped(client):
     """The runaway-search gate: no response may exceed the 1000-row window."""
     r = client.get("/opac/mesh/D009157", params={"version": "2026"})
