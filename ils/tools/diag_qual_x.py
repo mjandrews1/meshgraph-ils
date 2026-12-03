@@ -32,9 +32,11 @@ DUI, no leaf possible).
 
 Cross-check contract (the tool's whole point: independent re-derivation
 of the loader's live counters at the same pin): total $x instances
-MUST equal a same-pin full-file loader pass's qual-edges + nonallowable
-+ unresolved-subdivisions EXACTLY (serfilebase.2026: 16733 + 6 + 1 =
-16740; catplusbase1of4.2026: 219893 + 383 + 21 = 220297), and
+MUST equal a same-pin full-file loader pass's qual-edges +
+unresolved-subdivisions EXACTLY (serfilebase.2026: 16733 + 1 = 16734;
+catplusbase1of4.2026: 219893 + 21 = 219914) - the loader's
+nonallowable counter is a SUBSET of qual-edges (both increment in the
+same branch of apply_record), never additive; and
 qual-unresolved + parent-unresolved MUST equal the loader's
 unresolved-subdivision count, and unresolved $a fields MUST equal the
 loader's unresolved-headings count.
@@ -206,7 +208,8 @@ def main(argv=None):
                  (100.0 * nonallowable / resolvable) if resolvable else 0.0,
                  qual_unres, 100.0 * qual_unres / total_x, parent_unres))
         print("  cross-check vs loader counters (same-pin full-file pass):"
-              " total $x %d == qual-edges + nonallowable + unresolved-sub;"
+              " total $x %d == qual-edges + unresolved-sub (the loader's"
+              " nonallowable is a SUBSET of qual-edges, never additive);"
               " unresolved-sub == %d (qual) + %d (parent)"
               % (total_x, qual_unres, parent_unres))
     if unres_a:
