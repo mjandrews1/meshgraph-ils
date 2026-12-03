@@ -96,6 +96,30 @@ Design contracts honored (recorded decisions, not re-derived here):
     mesh_loader from desc's AllowableQualifiersList) is kept +
     WARN-counted, never dropped: the record's assertion is evidence,
     and the count is a fact about catalog-vs-thesaurus drift.
+  * QUAL ALIAS MAP (Dec 3 2026, queue item 4, Mark's confirmed policy:
+    MAP AND REPORT, BOTH): qual_alias.json (versioned repo data next
+    to this loader) carries two RECORDED classes, nothing else:
+    (1) qualifier_form_aliases: a $x form that misses the authority
+    map but is a KNOWN alias of a real qualifier term (NLM's own
+    near-neighbors like "pathophysiology"->"physiopathology", plus
+    defensible dirt like "stastistics & numerical data"->"statistics
+    & numerical data"); the alias resolves the form to the authority
+    QUI and the hit is COUNTED (qual_alias_mapped), never silently
+    absorbed. (2) allowability_exceptions: (dui,qui) pairs that are
+    catalog-vs-thesaurus DRIFT this project has adjudicated as catalog
+    practice (the Q000379 methods-on-health-services class, live
+    census 951 of 1,245 nonallowable) - the pair still writes its
+    leaf, is COUNTED (qual_exception_allowed), and never enters the
+    nonallowable drift counter. $a HEADING TYPOS are REPORT-ONLY and
+    NEVER mapped (a heading alias would change which node records
+    attach to; blast radius too large). Existing records keep
+    exactly what they loaded (kept-never-dropped doctrine): the map
+    gates FUTURE loads only. Every map entry is validated at load
+    time against the live authority (target resolves, dui/qui
+    exist, pair not already allowable); a broken entry is WARNED
+    and EXCLUDED (safe fallback to pre-map behavior), never a
+    silent no-op. A missing map file = empty map (backwards
+    compatible).
   * Succession (780 predecessor / 785 successor): two-phase, because
     order-in-file must not decide resolvability. Phase 1 loads
     entities and collects candidates; phase 2 resolves each
@@ -188,6 +212,10 @@ PERSON_TAGS = {"100": "main", "700": "added"}
 CORPORATE_TAGS = {"110": "main", "710": "added"}
 MESH_DUI_RE = re.compile(r"^D\d{6,9}$")
 MESH_QUI_RE = re.compile(r"^Q\d{6,9}$")
+# Versioned alias/exception map (queue item 4); same dir as the loader
+# so the guest path is /opt/meshgraph-ils/ils/load/qual_alias.json.
+QUAL_ALIAS_PATH = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), "qual_alias.json")
 
 
 def resolve_ydb_dist():
@@ -368,6 +396,99 @@ def resolve_heading(heading, rev):
 def resolve_qualifier(sub, qrev):
     """6XX $x -> QUI or None. Pure (testable without the engine)."""
     return qrev.get(trim_qualifier(sub))
+
+
+def load_qual_alias(path, yottadb, qrev):
+    """Load + VALIDATE the qual alias/exception map (queue item 4).
+
+    Returns (aliases, exceptions, warnings):
+      aliases    {comparable $x form: comparable authority form}
+      exceptions {(dui, qui): why}  - catalog-practice adjudications
+      warnings   [str, ...] - every exclusion, loud, never silent
+
+    Contract (Mark's confirmed policy, docstring bullet above):
+    * missing file -> ([], {}, []) - empty map, backwards compatible;
+    * corrupt JSON / wrong structure -> ValueError ABORT (the map is
+      trusted repo data; a torn file must fail loudly, not load
+      partially);
+    * alias entries: key MUST already be comparable (trim_qualifier
+      is the canon - a non-comparable key would silently never fire),
+      target MUST resolve in qrev, key must NOT already resolve
+      itself (a no-op alias hides a stale entry). Violation -> WARN +
+      exclude (pre-map behavior for that form, safe fallback);
+    * exception entries: dui and qui MUST exist in the live authority
+      and the pair must NOT already be allowable (a no-op exception
+      hides a stale entry). Violation -> WARN + exclude.
+    """
+    if not os.path.exists(path):
+        return {}, {}, []
+    import json
+    with open(path, "r", encoding="utf-8") as f:
+        raw = json.load(f)
+    if not isinstance(raw, dict) or "map_rev" not in raw \
+            or "qualifier_form_aliases" not in raw \
+            or "allowability_exceptions" not in raw:
+        raise ValueError(
+            "qual alias map %s is malformed (needs map_rev, "
+            "qualifier_form_aliases, allowability_exceptions; "
+            "trusted-repo-data violation, aborting)" % path)
+    warnings = []
+    aliases = {}
+    for form, ent in raw["qualifier_form_aliases"].items():
+        comp = trim_qualifier(form)
+        if comp != form:
+            warnings.append(
+                "qual alias %r is not in comparable form (expected %r); "
+                "entry EXCLUDED" % (form, comp))
+            continue
+        target = ent.get("to") if isinstance(ent, dict) else None
+        if not isinstance(target, str):
+            warnings.append(
+                "qual alias %r has no string 'to' target; entry EXCLUDED"
+                % form)
+            continue
+        tcomp = trim_qualifier(target)
+        if tcomp not in qrev:
+            warnings.append(
+                "qual alias %r targets %r which is NOT in the qualifier "
+                "authority; entry EXCLUDED" % (form, target))
+            continue
+        if form in qrev:
+            warnings.append(
+                "qual alias %r already resolves directly in the "
+                "authority (no-op); entry EXCLUDED" % form)
+            continue
+        aliases[form] = tcomp
+    exceptions = {}
+    for ent in raw["allowability_exceptions"]:
+        if not isinstance(ent, dict):
+            warnings.append("qual exception entry is not an object; EXCLUDED")
+            continue
+        dui, qui = ent.get("dui"), ent.get("qui")
+        if not (isinstance(dui, str) and MESH_DUI_RE.match(dui)
+                and isinstance(qui, str) and MESH_QUI_RE.match(qui)):
+            warnings.append(
+                "qual exception %r has a malformed dui/qui; entry EXCLUDED"
+                % (ent,))
+            continue
+        if yottadb.get(ENTITY_GLOBAL, (MESH_FAMILY, dui)) is None:
+            warnings.append(
+                "qual exception dui %s not in the live authority; "
+                "entry EXCLUDED" % dui)
+            continue
+        if yottadb.get(ENTITY_GLOBAL, (MESH_FAMILY, qui)) is None:
+            warnings.append(
+                "qual exception qui %s not in the live authority; "
+                "entry EXCLUDED" % qui)
+            continue
+        if yottadb.get(ENTITY_GLOBAL, (MESH_FAMILY, dui, "qual", qui)) \
+                is not None:
+            warnings.append(
+                "qual exception (%s,%s) is already allowable in the "
+                "adjacency (no-op); entry EXCLUDED" % (dui, qui))
+            continue
+        exceptions[(dui, qui)] = ent.get("why", "")
+    return aliases, exceptions, warnings
 
 
 def resolve_issn_form(yottadb, form):
@@ -709,7 +830,8 @@ def tombstone_idxdel(yottadb, cid, asof):
     return "tombstoned"
 
 
-def apply_record(rec, src, yottadb, rev, qrev, version, asof):
+def apply_record(rec, src, yottadb, rev, qrev, version, asof,
+                 qual_alias=None, qual_exception=None):
     """Write one catalog record's globals; returns a stats dict.
 
     ALLOWED WRITE FAMILIES (anti-fix audit harness relies on this):
@@ -717,10 +839,17 @@ def apply_record(rec, src, yottadb, rev, qrev, version, asof):
     phase 2), ^meshEdge, ^record("marc", ...), ^load("marc", ...).
     This loader NEVER writes ^link, ^linkIdx, or any identity/merge
     decision (binding rules; the offline linking job owns those).
+
+    qual_alias / qual_exception: the validated map (load_qual_alias),
+    keyword-only with None defaults so the gate is invisible when
+    no map is in force (backwards compatible; every counter stays
+    comparable across the map's introduction).
     """
     stats = {"writes": 0, "skips": 0, "edges": 0, "unresolved": 0,
              "qual_edges": 0, "unresolved_sub": 0, "nonallowable": 0,
-             "missing": 0, "agents": 0, "redirects": 0, "bad_issn": rec["bad_issn"],
+             "qual_alias_mapped": 0, "qual_exception_allowed": 0,
+             "missing": 0, "agents": 0, "redirects": 0,
+             "bad_issn": rec["bad_issn"],
              "bad_issn_l": rec["bad_issn_l"], "revived": 0}
 
     # Cross-owned record node (the monthly case, live Dec 2 2026: the
@@ -816,6 +945,16 @@ def apply_record(rec, src, yottadb, rev, qrev, version, asof):
         for x in xs:
             sub_n += 1
             qui = resolve_qualifier(x, qrev)
+            alias_mapped = False
+            if qui is None and qual_alias:
+                # queue item 4: a RECORDED alias form resolves to the
+                # authority term; the hit is counted, never absorbed.
+                target = qual_alias.get(trim_qualifier(x))
+                if target is not None:
+                    qui = qrev.get(target)
+                    alias_mapped = qui is not None
+                    if alias_mapped:
+                        stats["qual_alias_mapped"] += 1
             if qui is None or dui is None:
                 gated_set(ENTITY_GLOBAL,
                           (family, key, "unresolved_subdivision", str(sub_n)),
@@ -830,7 +969,12 @@ def apply_record(rec, src, yottadb, rev, qrev, version, asof):
                 stats["qual_edges"] += 1
                 if yottadb.get(ENTITY_GLOBAL,
                                (MESH_FAMILY, dui, "qual", qui)) is None:
-                    stats["nonallowable"] += 1
+                    if qual_exception and (dui, qui) in qual_exception:
+                        # queue item 4: adjudicated catalog practice -
+                        # counted separately, never as drift.
+                        stats["qual_exception_allowed"] += 1
+                    else:
+                        stats["nonallowable"] += 1
     stats["key"] = key
     return stats
 
@@ -931,6 +1075,10 @@ def main(argv=None):
                          "the linking-slice policy (direct key > redirect, "
                          "globals-only): no file load, no succession pass, "
                          "no ^load bookkeeping")
+    ap.add_argument("--qual-alias", default=QUAL_ALIAS_PATH,
+                    help="qual alias/exception map path (queue item 4; "
+                         "default: qual_alias.json next to the loader; "
+                         "a missing file is an EMPTY map, never an error)")
     args = ap.parse_args(argv)
     if args.join_only and (args.file or args.source):
         ap.error("--join-only takes no --file/--source (it loads nothing)")
@@ -978,6 +1126,18 @@ def main(argv=None):
         print("  WARNING: %d qualifier terms carry more than one QUI "
               "(lowercase map, last wins): %s"
               % (len(qcollisions), qcollisions[:5]))
+    # queue item 4: the validated alias/exception map (empty when the
+    # file is absent; every exclusion WARNs above its reason).
+    qual_alias, qual_exception, alias_warn = load_qual_alias(
+        args.qual_alias, yottadb, qrev)
+    for w in alias_warn:
+        print("  WARNING: %s" % w)
+    if os.path.exists(args.qual_alias):
+        import json as _json
+        with open(args.qual_alias, "r", encoding="utf-8") as _f:
+            _rev = _json.load(_f).get("map_rev", "?")
+        print("  qual alias map: rev=%s aliases=%d exceptions=%d"
+              % (_rev, len(qual_alias), len(qual_exception)))
 
     t0 = time.perf_counter()
     ts = int(time.time())
@@ -989,6 +1149,7 @@ def main(argv=None):
     cross_samples = []     # first 5 c_ids for the WARN
     edges = unresolved = agents = redirects = bad_issn = bad_issn_l = 0
     qual_edges = unresolved_sub = nonallowable = missing = 0
+    qual_alias_mapped = qual_exception_allowed = 0
     idx_tomb = idx_repeat = idx_deferred = revived = merged = 0
     eof_no_root = 0    # streams whose root tag never closed (live fact:
                        # catplusbase4of4.2026, the lease file itself)
@@ -1020,7 +1181,9 @@ def main(argv=None):
                     else:
                         skipped_own += 1
                     continue
-                st = apply_record(payload, src, yottadb, rev, qrev, version, asof)
+                st = apply_record(payload, src, yottadb, rev, qrev, version,
+                                  asof, qual_alias=qual_alias,
+                                  qual_exception=qual_exception)
                 if st.get("cross_owner"):
                     # the existing owner keeps the node; NOT applied
                     cross_own += 1
@@ -1035,6 +1198,8 @@ def main(argv=None):
                 qual_edges += st["qual_edges"]
                 unresolved_sub += st["unresolved_sub"]
                 nonallowable += st["nonallowable"]
+                qual_alias_mapped += st["qual_alias_mapped"]
+                qual_exception_allowed += st["qual_exception_allowed"]
                 agents += st["agents"]
                 redirects += st["redirects"]
                 bad_issn += st["bad_issn"]
@@ -1082,6 +1247,12 @@ def main(argv=None):
                 % (src, seen, applied, skipped_own, skipped_idx, writes, skips,
                    edges, qual_edges, unresolved, unresolved_sub, nonallowable,
                    agents, rate, flag))
+    # queue item 4 counters APPENDED (positional parsers of the
+    # 15-field runs tuple above are unaffected)
+    if qual_alias_mapped or qual_exception_allowed:
+        yottadb.set(LOAD_GLOBAL, (LOAD_FAMILY, "qualalias", str(ts)),
+                    "mapped=%d,exception=%d"
+                    % (qual_alias_mapped, qual_exception_allowed))
 
     print("MARC load source=%s" % src)
     print("  records: seen=%d applied=%d skipped-owner=%d skipped-idxdel=%d (%s)"
@@ -1091,6 +1262,10 @@ def main(argv=None):
           "agents=%d issn-redirects=%d"
           % (writes, skips, edges, qual_edges, unresolved, missing,
              agents, redirects))
+    if os.path.exists(args.qual_alias) and (qual_alias or qual_exception):
+        print("  qual alias gate: alias-mapped=%d exception-allowed=%d "
+              "(of qual-edges=%d; every hit counted, never absorbed)"
+              % (qual_alias_mapped, qual_exception_allowed, qual_edges))
     if src == "serline":
         print("  succession: resolved=%d unresolved=%d" % (suc_res, suc_unres))
     if args.join_citations:

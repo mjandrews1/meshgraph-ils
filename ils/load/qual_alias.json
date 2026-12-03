@@ -1,0 +1,27 @@
+{
+  "map_rev": "2026-12-03",
+  "contract": "MeshGraph-ILS qual alias/exception map (queue item 4, Mark's confirmed policy: MAP AND REPORT, BOTH). Two RECORDED classes, nothing else. (1) qualifier_form_aliases: $x forms that miss the authority map but are known aliases of real qualifier terms (NLM near-neighbors + defensible dirt). Each hit is COUNTED by the loader (qual_alias_mapped), never silently absorbed; existing records keep what they loaded (the map gates future loads only). (2) allowability_exceptions: (dui,qui) pairs adjudicated as catalog practice, not drift (the Q000379 methods-on-health-services class; catline census Dec 3 2026: 951 of 1,245 nonallowable). DUIs resolved from NLM's id.nlm.nih.gov descriptor API Dec 3 2026, never guessed. $a HEADING TYPOS ARE REPORT-ONLY, NEVER MAPPED HERE (a heading alias changes which node records attach to). Every entry is validated at load time against the live authority; broken entries WARN and EXCLUDE (safe fallback). The NLM report artifact (slice B) carries the report-only classes.",
+  "qualifier_form_aliases": {
+    "pathophysiology": {"to": "physiopathology", "why": "NLM's authority term; catline census Dec 3 2026 x4"},
+    "anatomy": {"to": "anatomy & histology", "why": "authority term is the long form; catline census near-miss class"},
+    "legislation": {"to": "legislation & jurisprudence", "why": "authority term is the long form; catline census near-miss class"},
+    "law & legislation": {"to": "legislation & jurisprudence", "why": "authority near-neighbor of the same term; catline census near-miss class"},
+    "diagnosis imaging": {"to": "diagnostic imaging", "why": "authority term word order; catline census near-miss class"},
+    "stastistics & numerical data": {"to": "statistics & numerical data", "why": "NLM's own typo in a live Serfile record; serline census Dec 3 2026 x1"},
+    "/ methods": {"to": "methods", "why": "stray leading slash; catline census dirt, unique target"},
+    "drug therap": {"to": "drug therapy", "why": "truncation with unique authority target; catline census dirt"},
+    "econmics": {"to": "economics", "why": "typo with unique authority target; catline census dirt"},
+    "dagnosis": {"to": "diagnosis", "why": "typo with unique authority target; catline census dirt"}
+  },
+  "allowability_exceptions": [
+    {"dui": "D011320", "qui": "Q000379", "why": "methods on Primary Health Care; catalog practice, catline census x221"},
+    {"dui": "D003695", "qui": "Q000379", "why": "methods on Delivery of Health Care; catalog practice, catline census x190"},
+    {"dui": "D006302", "qui": "Q000379", "why": "methods on Health Services Research; catalog practice, catline census x182"},
+    {"dui": "D017216", "qui": "Q000379", "why": "methods on Telemedicine; catalog practice, catline census x131"},
+    {"dui": "D018802", "qui": "Q000379", "why": "methods on Patient-Centered Care; catalog practice, catline census"},
+    {"dui": "D017749", "qui": "Q000379", "why": "methods on Total Quality Management; catalog practice, catline census"},
+    {"dui": "D019033", "qui": "Q000379", "why": "methods on Delivery of Health Care, Integrated; catalog practice, catline census"},
+    {"dui": "D057186", "qui": "Q000379", "why": "methods on Comparative Effectiveness Research; catalog practice, catline census"},
+    {"dui": "D065246", "qui": "Q000379", "why": "methods on Culturally Competent Care; catalog practice, catline census"}
+  ]
+}

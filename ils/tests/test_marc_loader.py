@@ -1014,3 +1014,210 @@ def test_main_end_to_end_cross_owned_warn(capsys):
     # never re-owned: the serline node value is untouched
     assert ydb.get("^record", ("marc", "101258277")) == \
         b"marcxml~serline~2026-12-01~101258277"
+
+
+# ------------------- qual alias/exception map (queue item 4, Dec 3 2026)
+# Mark's confirmed policy: MAP AND REPORT, BOTH. The map is versioned repo
+# data (load/qual_alias.json); the loader gate resolves RECORDED alias
+# forms to authority terms and adjudicates RECORDED (dui,qui) exceptions
+# out of the drift counter - every hit COUNTED, never absorbed. $a
+# heading typos stay report-only, never mapped (blast radius).
+
+
+def _mesh_authority(ydb):
+    """Minimal live-shaped authority: 2 descriptors, 2 qualifiers, one
+    adjacency edge (D009157+Q000502), everything else non-adjacent."""
+    ydb.set("^entity", ("mesh", "D009157"), "Myasthenia Gravis")
+    ydb.set("^entity", ("mesh", "D003695"), "Delivery of Health Care")
+    ydb.set("^entity", ("mesh", "Q000502"), "physiopathology")
+    ydb.set("^entity", ("mesh", "Q000379"), "methods")
+    ydb.set("^entity", ("mesh", "D009157", "qual", "Q000502"),
+            "physiopathology")
+
+
+def _map_file(tmp_path, aliases, exceptions, rev="2026-12-03"):
+    import json
+    p = tmp_path / "qual_alias.json"
+    p.write_text(json.dumps({
+        "map_rev": rev, "contract": "test map",
+        "qualifier_form_aliases": aliases,
+        "allowability_exceptions": exceptions,
+    }))
+    return str(p)
+
+
+def test_qual_alias_map_load_contract(tmp_path):
+    mod = _loader()
+    ydb = FakeYDB()
+    _mesh_authority(ydb)
+    qrev, _ = mod.build_qual_reverse_map(ydb)
+    assert qrev == {"physiopathology": "Q000502", "methods": "Q000379"}
+
+    # absent file -> empty map, no warnings (backwards compatible)
+    a, e, w = mod.load_qual_alias(str(tmp_path / "nope.json"), ydb, qrev)
+    assert a == {} and e == {} and w == []
+
+    # valid entries load with their recorded whys
+    good = _map_file(
+        tmp_path,
+        {"pathophysiology": {"to": "physiopathology", "why": "x"}},
+        [{"dui": "D003695", "qui": "Q000379", "why": "methods drift"}])
+    a, e, w = mod.load_qual_alias(good, ydb, qrev)
+    assert a == {"pathophysiology": "physiopathology"}
+    assert list(e) == [("D003695", "Q000379")]
+    assert e[("D003695", "Q000379")] == "methods drift"
+    assert w == []
+
+    # non-comparable key / unknown target / already-resolving key /
+    # unknown dui / unknown qui / already-allowable pair: WARN + EXCLUDE
+    bad = _map_file(
+        tmp_path,
+        {"Pathophysiology": {"to": "physiopathology", "why": "x"},
+         "pathophysiology": {"to": "not an authority term", "why": "x"},
+         "methods": {"to": "methods", "why": "x"}},
+        [{"dui": "D999999", "qui": "Q000379", "why": "x"},
+         {"dui": "D003695", "qui": "Q999999", "why": "x"},
+         {"dui": "D009157", "qui": "Q000502", "why": "x"}])
+    a, e, w = mod.load_qual_alias(bad, ydb, qrev)
+    assert a == {} and e == {}
+    assert len(w) == 6
+    assert all("EXCLUDED" in s for s in w)
+
+    # corrupt or structurally wrong map: trusted-repo-data ABORT
+    torn = tmp_path / "torn.json"
+    torn.write_text("{not json")
+    _expect_value_error(
+        lambda: mod.load_qual_alias(str(torn), ydb, qrev))
+    wrong = tmp_path / "wrong.json"
+    wrong.write_text('{"map_rev": "x"}')
+    _expect_value_error(
+        lambda: mod.load_qual_alias(str(wrong), ydb, qrev))
+
+
+def test_qual_alias_gate_in_apply_record():
+    mod = _loader()
+    ydb = FakeYDB()
+    _mesh_authority(ydb)
+    rev = {"Myasthenia Gravis": "D009157",
+           "Delivery of Health Care": "D003695"}
+    qrev = {"physiopathology": "Q000502", "methods": "Q000379"}
+    recs = _stream(mod, _synth(
+        ("245", " ", " ", [("a", "Qualified work.")]),
+        ("650", " ", "2", [("a", "Myasthenia Gravis"),
+                           ("x", "pathophysiology")]),
+        leader="00763cam a2200289   4500"), source="catline")
+    payload = recs[0][2]
+    key = "catline:%s" % payload["cid"]
+
+    # without the map: the alias form is unresolved evidence (pre-map
+    # behavior, byte-comparable counters)
+    st = mod.apply_record(payload, "catline", ydb, rev, qrev,
+                          "2026", "2026-12-03")
+    assert st["unresolved_sub"] == 1 and st["qual_edges"] == 0
+    assert st["qual_alias_mapped"] == 0 and st["qual_exception_allowed"] == 0
+    assert ydb.get("^entity",
+                   ("work", key, "unresolved_subdivision", "1")) == \
+        b"D009157~pathophysiology"
+
+    # with the map: the form resolves through the alias, the leaf is
+    # written on the CANONICAL QUI, the hit counted (never absorbed)
+    st = mod.apply_record(payload, "catline", ydb, rev, qrev, "2026",
+                          "2026-12-03",
+                          qual_alias={"pathophysiology": "physiopathology"})
+    assert st["qual_alias_mapped"] == 1 and st["qual_edges"] == 1
+    assert st["unresolved_sub"] == 0 and st["nonallowable"] == 0
+    assert ydb.get("^meshEdge",
+                   (key, "D009157", "2026", "Q000502")) == b"unrated"
+
+    # alias hit whose pair is NOT adjacent and NOT excepted: mapped but
+    # still drift-counted (the map never fabricates allowability)
+    recs2 = _stream(mod, _synth(
+        ("245", " ", " ", [("a", "Care work.")]),
+        ("650", " ", "2", [("a", "Delivery of Health Care"),
+                           ("x", "pathophysiology")]),
+        leader="00763cam a2200289   4500", cid="1000002"), source="catline")
+    st = mod.apply_record(recs2[0][2], "catline", ydb, rev, qrev, "2026",
+                          "2026-12-03",
+                          qual_alias={"pathophysiology": "physiopathology"})
+    assert st["qual_alias_mapped"] == 1 and st["nonallowable"] == 1
+    assert st["qual_exception_allowed"] == 0
+
+    # adjudicated exception: drift pair leaves the nonallowable counter
+    recs3 = _stream(mod, _synth(
+        ("245", " ", " ", [("a", "Methods work.")]),
+        ("650", " ", "2", [("a", "Delivery of Health Care"),
+                           ("x", "methods")]),
+        leader="00763cam a2200289   4500", cid="1000003"), source="catline")
+    st = mod.apply_record(recs3[0][2], "catline", ydb, rev, qrev, "2026",
+                          "2026-12-03")
+    assert st["nonallowable"] == 1 and st["qual_edges"] == 1
+    st = mod.apply_record(recs3[0][2], "catline", ydb, rev, qrev, "2026",
+                          "2026-12-03",
+                          qual_exception={("D003695", "Q000379"):
+                                          "methods drift"})
+    assert st["nonallowable"] == 0
+    assert st["qual_exception_allowed"] == 1 and st["qual_edges"] == 1
+    # the leaf still writes: adjudicated practice is an EDGE, not a drop
+    assert ydb.get("^meshEdge",
+                   ("catline:1000003", "D003695", "2026",
+                    "Q000379")) == b"unrated"
+
+
+def test_main_end_to_end_qual_alias_gate(tmp_path, capsys):
+    """Full main() rehearsal: the map line, the gate counters in the
+    summary, the ^load bookkeeping, both leaves - and the SAME file
+    reverting to pre-map behavior when no map is in force."""
+    mod = _loader()
+    ydb = FakeYDB()
+    _mesh_authority(ydb)
+    ydb.set("^load", ("mesh", "release"), "2026")
+    xml = ('<?xml version="1.0" encoding="UTF-8"?><collection>'
+           + _synth(("245", " ", " ", [("a", "Care work.")]),
+                    ("650", " ", "2", [("a", "Delivery of Health Care"),
+                                       ("x", "methods"),
+                                       ("x", "pathophysiology")]),
+                    leader="00763cam a2200289   4500")
+           + "</collection>")
+    f = tmp_path / "care.xml"
+    f.write_text(xml)
+    m = _map_file(
+        tmp_path,
+        {"pathophysiology": {"to": "physiopathology", "why": "x"}},
+        [{"dui": "D003695", "qui": "Q000379", "why": "x"}])
+    rc, out = _main_run(mod, ydb, ["--source", "catline", "--file", str(f),
+                                   "--qual-alias", m], capsys)
+    assert rc == 0
+    assert "qual alias map: rev=2026-12-03 aliases=1 exceptions=1" in out
+    assert "qual alias gate: alias-mapped=1 exception-allowed=1" in out
+    # no unresolved WARNs (both $x resolve - one directly, one via the
+    # alias); the alias-mapped pair is NOT adjacent and NOT excepted,
+    # so it still lands in the drift WARN: the map resolves forms, it
+    # never fabricates allowability
+    assert "unresolved against the qualifier authority" not in out
+    assert "WARNING: 1 resolved (dui,qui) pairs absent" in out
+    # ^load bookkeeping carries the counters
+    qualalias = [subs for (name, subs) in ydb.nodes
+                 if name == "^load" and subs[:2] == ("marc", "qualalias")]
+    assert len(qualalias) == 1
+    assert ydb.nodes[("^load", qualalias[0])] == b"mapped=1,exception=1"
+    # both leaves really wrote (exception pair and alias pair alike)
+    assert ydb.get("^meshEdge",
+                   ("catline:1000001", "D003695", "2026",
+                    "Q000379")) == b"unrated"
+    assert ydb.get("^meshEdge",
+                   ("catline:1000001", "D003695", "2026",
+                    "Q000502")) == b"unrated"
+
+    # no map in force: identical file, pre-map behavior + WARNs
+    mod2 = _loader()
+    ydb2 = FakeYDB()
+    _mesh_authority(ydb2)
+    ydb2.set("^load", ("mesh", "release"), "2026")
+    rc2, out2 = _main_run(
+        mod2, ydb2,
+        ["--source", "catline", "--file", str(f),
+         "--qual-alias", str(tmp_path / "absent.json")], capsys)
+    assert rc2 == 0
+    assert "qual alias map:" not in out2 and "qual alias gate:" not in out2
+    assert "WARNING: 1 $x subdivisions unresolved" in out2
+    assert "WARNING: 1 resolved (dui,qui) pairs absent" in out2

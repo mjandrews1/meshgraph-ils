@@ -44,6 +44,19 @@ loader's unresolved-headings count.
 Offline on the files, read-only on the engine: get/subscript_next only,
 NO writes, no churn gates, no ^load bookkeeping - safe to run any time.
 
+--with-map COUNTERFACTUAL (queue item 4, Dec 3 2026): with the flag,
+the census additionally loads the loader's validated alias/exception
+map (load_qual_alias, ../load/qual_alias.json by default, --qual-alias
+to override) and re-derives every $x as a FUTURE load will resolve it:
+alias hits and adjudicated exceptions are moved into the allowed class
+and reported as would-counters (would-alias-mapped, would-exception-
+allowed) so the pre-map census (already recorded at this pin) and the
+post-map state are both visible in one run. WITHOUT the flag the
+output is byte-identical to the pre-map census - the map is never
+silently in force here. The residue lists (unresolved forms,
+nonallowable pairs) are POST-map under the flag: what the gate leaves
+behind is the reportable remainder (slice B).
+
 Usage (inside the ils guest):
   env ydb_dist=/usr/local/lib/yottadb/r204 \
       ydb_gbldir=/var/lib/yottadb/ols/ils.gld \
@@ -108,6 +121,14 @@ def main(argv=None):
                     help="leader-source ownership routing, same rule as "
                          "the loader (records owned by the other line "
                          "are skipped and counted)")
+    ap.add_argument("--with-map", action="store_true",
+                    help="counterfactual: re-derive as a FUTURE load "
+                         "resolves (alias/exception map in force); "
+                         "default off = the recorded pre-map census, "
+                         "byte-identical output")
+    ap.add_argument("--qual-alias", default=mod.QUAL_ALIAS_PATH,
+                    help="map path under --with-map (default: the "
+                         "loader's qual_alias.json)")
     ap.add_argument("files", nargs="+", metavar="file.marcxml.xml",
                     help="MARCXML/XML.GZ lease file(s) to census")
     args = ap.parse_args(argv)
@@ -116,6 +137,16 @@ def main(argv=None):
     rev, dcoll = mod.build_mesh_reverse_map(yottadb)
     qrev, qcoll = mod.build_qual_reverse_map(yottadb)
     rel = yottadb.get(mod.LOAD_GLOBAL, (mod.MESH_FAMILY, "release"))
+
+    aliases, exceptions, map_warn = {}, {}, []
+    map_rev = None
+    if args.with_map:
+        aliases, exceptions, map_warn = mod.load_qual_alias(
+            args.qual_alias, yottadb, qrev)
+        if os.path.exists(args.qual_alias):
+            import json
+            with open(args.qual_alias, "r", encoding="utf-8") as f:
+                map_rev = json.load(f).get("map_rev", "?")
 
     adj_cache = {}
 
@@ -135,6 +166,9 @@ def main(argv=None):
     unres_x = {}      # comparable form -> count (qual-unresolved only)
     unres_pairs = {}  # (dui, qui) -> count (nonallowable)
     unres_a = {}      # heading text -> count (fields, $a unresolved)
+    # with-map would-counters (all zero without the flag)
+    would_alias = wa_allowable = wa_nonallowable = 0
+    wa_parent = wa_exception = would_exception = exception_allowed = 0
     for path in args.files:
         with mod._open_stream(path) as f:
             for status, kind, payload in mod.iter_records(f, args.source):
@@ -165,15 +199,38 @@ def main(argv=None):
                         comp = mod.trim_qualifier(x)
                         x_distinct[comp] = x_distinct.get(comp, 0) + 1
                         qui = mod.resolve_qualifier(x, qrev)
+                        alias_mapped = False
+                        if qui is None and aliases:
+                            target = aliases.get(comp)
+                            if target is not None:
+                                q2 = qrev.get(target)
+                                if q2 is not None:
+                                    qui = q2
+                                    alias_mapped = True
+                                    would_alias += 1
                         if dui is None:
                             parent_unres += 1
+                            if alias_mapped:
+                                wa_parent += 1
                         elif qui is None:
                             qual_unres += 1
                             unres_x[comp] = unres_x.get(comp, 0) + 1
                         elif pair_allowable(dui, qui):
                             allowable += 1
+                            if alias_mapped:
+                                wa_allowable += 1
+                        elif exceptions and (dui, qui) in exceptions:
+                            # adjudicated catalog practice (queue item 4):
+                            # post-map this is the allowed class
+                            exception_allowed += 1
+                            if alias_mapped:
+                                wa_exception += 1
+                            else:
+                                would_exception += 1
                         else:
                             nonallowable += 1
+                            if alias_mapped:
+                                wa_nonallowable += 1
                             unres_pairs[(dui, qui)] = (
                                 unres_pairs.get((dui, qui), 0) + 1)
 
@@ -188,6 +245,8 @@ def main(argv=None):
           "(collisions: descriptor=%d qualifier=%d)"
           % (rel.decode("utf-8") if rel is not None else "MISSING",
              len(rev), len(qrev), len(dcoll), len(qcoll)))
+    for w in map_warn:
+        print("  WARNING: %s" % w)
     print("  scanned: %d ok records (serial=%d work=%d; skipped: "
           "ownership=%d idxdel=%d, eof-no-root-close streams=%d)"
           % (ok, kinds["serial"], kinds["work"],
@@ -207,6 +266,25 @@ def main(argv=None):
                  nonallowable,
                  (100.0 * nonallowable / resolvable) if resolvable else 0.0,
                  qual_unres, 100.0 * qual_unres / total_x, parent_unres))
+        if args.with_map:
+            resolvable = allowable + exception_allowed + nonallowable
+            print("  with map: rev=%s aliases=%d exceptions=%d "
+                  "(loader-validated; %d warned+excluded)"
+                  % (map_rev, len(aliases), len(exceptions),
+                     len(map_warn)))
+            print("  with map: would-alias-mapped=%d (allowable=%d "
+                  "exception=%d nonallowable=%d parent-unresolved=%d) "
+                  "would-exception-allowed=%d"
+                  % (would_alias, wa_allowable, wa_exception,
+                     wa_nonallowable, wa_parent, would_exception))
+            print("  with map: POST-MAP buckets: allowable=%d "
+                  "exception-allowed=%d nonallowable=%d "
+                  "qual-unresolved=%d parent-unresolved=%d "
+                  "(resolvable=%d, %.2f%% of it drift)"
+                  % (allowable, exception_allowed, nonallowable,
+                     qual_unres, parent_unres, resolvable,
+                     (100.0 * nonallowable / resolvable)
+                     if resolvable else 0.0))
         print("  cross-check vs loader counters (same-pin full-file pass):"
               " total $x %d == qual-edges + unresolved-sub (the loader's"
               " nonallowable is a SUBSET of qual-edges, never additive);"
