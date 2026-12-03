@@ -506,8 +506,9 @@ def parse_record(elem, source):
     """One marc:record -> ("ok", kind, rec) or ("skip", reason, cid).
 
     LOUD on trusted-source contract violations (empty 001, malformed
-    leader, empty title, heading without $a); counted-and-kept on dirty
-    but survivable data (non-ISSN-shaped 022 values).
+    leader, empty title); counted-and-kept on dirty but survivable data
+    (non-ISSN-shaped 022 values; 6XX ind2=2 without $a, a live corpus
+    fact since the catplusbase chunk 2 load, Dec 3 2026).
     """
     leader = _leader(elem)
     if not leader or len(leader) < 8:
@@ -529,6 +530,7 @@ def parse_record(elem, source):
     title = None
     agents = []             # (kind, heading, role)
     headings = []           # 6XX ind2=2 per-field pairs: ($a, ($x, ...))
+    missing_headings = []   # 6XX ind2=2 without $a: raw field evidence
     succession = []         # (tag, x, w, t)
     for tag, ind1, ind2, subs in _datafields(elem):
         if tag == "022":
@@ -579,8 +581,18 @@ def parse_record(elem, source):
             if ind2 == "2":
                 a = (_sub(subs, "a") or "").strip()
                 if not a:
-                    raise ValueError(
-                        "6XX ind2=2 without $a for %s (trusted source, aborting)" % cid)
+                    # LIVE DATA FACT (catplusbase chunk 2 load, Dec 3
+                    # 2026, record 9918351159906676): the real corpus
+                    # carries a secondary-level 650 (ind1=2) with ONLY
+                    # $x - the previous heading subdivided again, $a
+                    # not restated. Not corruption: count it, keep
+                    # typed evidence, never abort (the 022 dirty-$l
+                    # precedent). No $a -> no DUI -> no edge possible;
+                    # the whole field is evidence (mirrors
+                    # unresolved_heading).
+                    missing_headings.append(
+                        "~".join([tag] + ["%s:%s" % (c, v) for c, v in subs if c]))
+                    continue
                 # per-field pairing (item 13): the $x list rides the $a it
                 # subdivides, in subfield order; $y/$z stay out of scope
                 # (chronological/geographic are not MeSH qualifiers).
@@ -608,6 +620,7 @@ def parse_record(elem, source):
         "collection": collection,
         "agents": agents,
         "headings": headings,
+        "missing_headings": missing_headings,
         "succession": succession,
     }
     return "ok", kind, rec
@@ -667,7 +680,7 @@ def apply_record(rec, src, yottadb, rev, qrev, version, asof):
     """
     stats = {"writes": 0, "skips": 0, "edges": 0, "unresolved": 0,
              "qual_edges": 0, "unresolved_sub": 0, "nonallowable": 0,
-             "agents": 0, "redirects": 0, "bad_issn": rec["bad_issn"],
+             "missing": 0, "agents": 0, "redirects": 0, "bad_issn": rec["bad_issn"],
              "bad_issn_l": rec["bad_issn_l"], "revived": 0}
 
     # Cross-owned record node (the monthly case, live Dec 2 2026: the
@@ -738,6 +751,12 @@ def apply_record(rec, src, yottadb, rev, qrev, version, asof):
                   (AGENT_FAMILY, "~".join((kind, heading, "%s:%s" % (src, rec["cid"])))),
                   role)
         stats["agents"] += 1
+    for miss_n, raw in enumerate(rec.get("missing_headings", ()), start=1):
+        # counted-and-kept (the parse gate's live-data softening):
+        # ^entity(family, key, "missing_heading", n) = tag~code:value...
+        gated_set(ENTITY_GLOBAL, (family, key, "missing_heading", str(miss_n)),
+                  raw)
+        stats["missing"] += 1
     sub_n = 0
     for i, (heading, xs) in enumerate(rec["headings"], start=1):
         dui = resolve_heading(heading, rev)
@@ -929,7 +948,7 @@ def main(argv=None):
     cross_own = 0          # cross-published 001s: node owned by other source
     cross_samples = []     # first 5 c_ids for the WARN
     edges = unresolved = agents = redirects = bad_issn = bad_issn_l = 0
-    qual_edges = unresolved_sub = nonallowable = 0
+    qual_edges = unresolved_sub = nonallowable = missing = 0
     idx_tomb = idx_repeat = idx_deferred = revived = merged = 0
     key_owners = {}       # serial key -> first claiming c_id (this run)
     merged_keys = []      # first (key, first_cid, second_cid) for the WARN
@@ -965,6 +984,7 @@ def main(argv=None):
                 skips += st["skips"]
                 edges += st["edges"]
                 unresolved += st["unresolved"]
+                missing += st["missing"]
                 qual_edges += st["qual_edges"]
                 unresolved_sub += st["unresolved_sub"]
                 nonallowable += st["nonallowable"]
@@ -1020,8 +1040,10 @@ def main(argv=None):
     print("  records: seen=%d applied=%d skipped-owner=%d skipped-idxdel=%d (%s)"
           % (seen, applied, skipped_own, skipped_idx, flag))
     print("  writes: applied=%d skipped-unchanged=%d mesh-edges=%d "
-          "qual-edges=%d unresolved-headings=%d agents=%d issn-redirects=%d"
-          % (writes, skips, edges, qual_edges, unresolved, agents, redirects))
+          "qual-edges=%d unresolved-headings=%d missing-headings=%d "
+          "agents=%d issn-redirects=%d"
+          % (writes, skips, edges, qual_edges, unresolved, missing,
+             agents, redirects))
     if src == "serline":
         print("  succession: resolved=%d unresolved=%d" % (suc_res, suc_unres))
     if args.join_citations:
@@ -1067,6 +1089,10 @@ def main(argv=None):
     if unresolved:
         print("  WARNING: %d headings unresolved against MeSH (kept as "
               "unresolved_heading evidence, no edge possible)" % unresolved)
+    if missing:
+        print("  WARNING: %d 6XX ind2=2 fields carried no $a (kept as "
+              "missing_heading evidence, no edge possible; live fact: "
+              "catplusbase chunk 2, record 9918351159906676)" % missing)
     if unresolved_sub:
         print("  WARNING: %d $x subdivisions unresolved against the qualifier "
               "authority (kept as unresolved_subdivision evidence, no leaf "

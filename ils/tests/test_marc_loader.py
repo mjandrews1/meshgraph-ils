@@ -507,11 +507,29 @@ def test_missing_title_aborts():
         lambda: _stream(mod, _synth()), "without 245 title")
 
 
-def test_heading_without_subfield_a_aborts():
+def test_heading_without_subfield_a_is_evidence_never_abort():
+    # LIVE DATA FACT (catplusbase chunk 2 load, Dec 3 2026, record
+    # 9918351159906676): a secondary-level 650 ind1=2 ind2=2 can carry
+    # ONLY $x (the previous heading subdivided again, $a not restated).
+    # No $a -> no DUI -> no edge possible: the field is counted
+    # missing_heading evidence and the record still loads (the 022
+    # dirty-$l precedent).
     mod = _loader()
-    xml = _synth(("245", "0", "0", [("a", "T.")]),
-                 ("650", " ", "2", [("x", "no $a")]))
-    _expect_value_error(lambda: _stream(mod, xml), "without $a")
+    ydb = FakeYDB()
+    recs = _stream(mod, _synth(("245", "0", "0", [("a", "T.")]),
+                               ("650", "2", "2", [("x", "no $a")]),
+                               leader="00763cam a2200289   4500"),
+                   source="catline")
+    assert len(recs) == 1 and recs[0][0] == "ok"
+    rec = recs[0][2]
+    assert rec["headings"] == []
+    assert rec["missing_headings"] == ["650~x:no $a"]
+    st = mod.apply_record(rec, "catline", ydb, {}, {}, "2026", "2026-12-03")
+    assert st["edges"] == 0 and st["qual_edges"] == 0
+    assert st["missing"] == 1
+    key = "catline:%s" % rec["cid"]
+    assert ydb.get("^entity",
+                   ("work", key, "missing_heading", "1")) == b"650~x:no $a"
 
 
 def test_malformed_issn_l_counted_not_fatal():
