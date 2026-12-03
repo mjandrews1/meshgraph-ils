@@ -300,6 +300,13 @@ log.info('schema: issn_conflict space ready (key+cid PK; rebuild-backed serving 
 -- subtree, no per-row join). PK (tree_no, dui, version) answers the
 -- subtree browse by tree_no prefix; the dui_version secondary index
 -- (fields 2-3) answers the descriptor browse's per-dui tree list.
+-- The secondary is NON-UNIQUE: a descriptor carries many tree
+-- numbers (D000001 has five), so (dui, version) repeats BY DESIGN.
+-- The item-7 live apply first shipped it unique (tree indexes
+-- default unique) and the rebuild tripped on D000001's second tree
+-- number (Dec 3 2026) - the one schema-level fact the StubDB test
+-- fake cannot model; tests/test_tarantool_schema.py asserts it on
+-- this source, and the guard below heals an existing instance.
 -- Rebuild-backed ONLY (tree leaves sit beyond the daemon's
 -- value-only mesh contract, the adjacency/conflict evidence class):
 -- re-run ils/sync/rebuild_catalog.py after any MeSH load.
@@ -329,10 +336,24 @@ s8:create_index('primary', {
   parts = { { 1, 'string' }, { 2, 'string' }, { 3, 'string' } },
   if_not_exists = true,
 })
+-- Guard: the item-7 live apply first created dui_version UNIQUE
+-- (tree indexes default unique); if_not_exists alone never ALTERS an
+-- existing index, so when this hook re-runs on a bitten instance the
+-- guard drops the unique variant and the recreate below heals it
+-- (disposable-projection doctrine: the rebuild restores the rows).
+local s8i = s8.index.dui_version
+if s8i and s8i.unique then
+  s8i:drop()
+  log.warn('schema: dropped unique dui_version on mesh_tree (a descriptor '
+    .. 'carries many tree numbers, (dui,version) repeats by design; '
+    .. 'disposable projection - run ils/sync/rebuild_catalog.py to '
+    .. 'restore the rows)')
+end
 s8:create_index('dui_version', {
   type = 'tree',
   parts = { { 2, 'string' }, { 3, 'string' } },
   if_not_exists = true,
+  unique = false,
 })
 log.info('schema: mesh_tree space ready (tree_no+dui+version PK; dui+version tree; rebuild-backed serving slice)')
 
