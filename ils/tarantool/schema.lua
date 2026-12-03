@@ -290,6 +290,52 @@ s7:create_index('primary', {
 })
 log.info('schema: issn_conflict space ready (key+cid PK; rebuild-backed serving slice)')
 
+-- mesh_tree (queue item 7): the MeSH hierarchy projection. One tuple
+-- per ^entity("mesh", dui, "tree", tnum) evidence leaf:
+-- (tree_no, dui, version, term). The version is the release in force
+-- at rebuild time (^load("mesh","release")); rows ACCUMULATE across
+-- annual releases (superseded kept - the mesh_desc doctrine). term
+-- is DENORMALIZED from ^entity("mesh", dui) at rebuild time (the
+-- succession-carries-title precedent: one select answers the whole
+-- subtree, no per-row join). PK (tree_no, dui, version) answers the
+-- subtree browse by tree_no prefix; the dui_version secondary index
+-- (fields 2-3) answers the descriptor browse's per-dui tree list.
+-- Rebuild-backed ONLY (tree leaves sit beyond the daemon's
+-- value-only mesh contract, the adjacency/conflict evidence class):
+-- re-run ils/sync/rebuild_catalog.py after any MeSH load.
+local s8 = box.space.mesh_tree
+if s8 then
+  local fmt = s8:format()
+  if 4 ~= #fmt or 'tree_no' ~= fmt[1].name or 'dui' ~= fmt[2].name
+    or 'version' ~= fmt[3].name or 'term' ~= fmt[4].name then
+    s8:drop()
+    s8 = nil
+    log.warn('schema: dropped foreign-format mesh_tree (disposable '
+      .. 'projection; run ils/sync/rebuild_catalog.py to restore it '
+      .. 'from globals)')
+  end
+end
+s8 = s8 or box.schema.space.create('mesh_tree', {
+  if_not_exists = true,
+  format = {
+    { name = 'tree_no', type = 'string' },
+    { name = 'dui',     type = 'string' },
+    { name = 'version', type = 'string' },
+    { name = 'term',    type = 'string' },
+  },
+})
+s8:create_index('primary', {
+  type = 'tree',
+  parts = { { 1, 'string' }, { 2, 'string' }, { 3, 'string' } },
+  if_not_exists = true,
+})
+s8:create_index('dui_version', {
+  type = 'tree',
+  parts = { { 2, 'string' }, { 3, 'string' } },
+  if_not_exists = true,
+})
+log.info('schema: mesh_tree space ready (tree_no+dui+version PK; dui+version tree; rebuild-backed serving slice)')
+
 -- Phase 1 loopback-only auth (see header). Re-granting is a no-op.
 box.schema.user.grant('guest', 'read,write,execute', 'universe')
 log.info('schema: guest granted read,write,execute on universe (Phase 1 loopback posture)')

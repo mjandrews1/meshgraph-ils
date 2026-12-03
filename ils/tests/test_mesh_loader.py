@@ -58,6 +58,18 @@ _D000002_QUALS = (
     ("Q000737", "chemistry"), ("Q000819", "agonists"),
 )
 
+# Tree numbers carved from the same real desc2026 bytes (queue item 7):
+# D000001 Calcimycin carries five, D000002 Temefos three - multi-number
+# descriptors are the NORMAL MeSH shape (a descriptor can sit in
+# several tree spots), pinned here from the actual NLM file.
+_D000001_TREES = (
+    "D02.355.291.933.125", "D02.540.576.625.125", "D03.633.100.221.173",
+    "D04.345.241.654.125", "D04.345.674.625.125",
+)
+_D000002_TREES = (
+    "D02.705.400.625.800", "D02.705.539.345.800", "D02.886.300.692.800",
+)
+
 
 def _loader():
     spec = importlib.util.spec_from_file_location("mesh_loader", LOADER_PATH)
@@ -75,13 +87,16 @@ def _expect_value_error(fn):
 
 
 def test_fixture_parses_exact():
-    # 3-tuple shape (item 13): (dui, label, adjacency) where adjacency is
-    # the record's AllowableQualifiersList, real NLM bytes, 26 + 24 pairs.
+    # 4-tuple shape (queue item 7 adds trees): (dui, label, adjacency,
+    # tree numbers), real NLM bytes, 26 + 24 qual pairs and 5 + 3 tree
+    # numbers.
     mod = _loader()
     with open(FIXTURE, "rb") as f:
         got = list(mod.iter_descriptors(f))
-    assert got == [("D000001", "Calcimycin", _D000001_QUALS),
-                   ("D000002", "Temefos", _D000002_QUALS)], got
+    assert got == [
+        ("D000001", "Calcimycin", _D000001_QUALS, _D000001_TREES),
+        ("D000002", "Temefos", _D000002_QUALS, _D000002_TREES),
+    ], got
 
 
 def test_malformed_dui_aborts():
@@ -96,7 +111,7 @@ def test_nine_digit_dui_accepted():
     mod = _loader()
     rec = b"<DescriptorRecordSet><DescriptorRecord><DescriptorUI>D000066388</DescriptorUI><DescriptorName><String>Echinocandins</String></DescriptorName></DescriptorRecord></DescriptorRecordSet>"
     got = list(mod.iter_descriptors(io.BytesIO(rec)))
-    assert got == [("D000066388", "Echinocandins", ())], got
+    assert got == [("D000066388", "Echinocandins", (), ())], got
 
 
 def test_missing_dui_aborts():
@@ -118,7 +133,7 @@ def test_missing_allowable_list_yields_empty_adjacency():
     mod = _loader()
     rec = b"<DescriptorRecordSet><DescriptorRecord><DescriptorUI>D000004</DescriptorUI><DescriptorName><String>Alpha</String></DescriptorName></DescriptorRecord></DescriptorRecordSet>"
     got = list(mod.iter_descriptors(io.BytesIO(rec)))
-    assert got == [("D000004", "Alpha", ())], got
+    assert got == [("D000004", "Alpha", (), ())], got
 
 
 def test_malformed_adjacency_qui_aborts():
@@ -170,6 +185,56 @@ def test_empty_qual_term_aborts():
     mod = _loader()
     bad = b"<QualifierRecordSet><QualifierRecord><QualifierUI>Q000002</QualifierUI><QualifierName><String></String></QualifierName></QualifierRecord></QualifierRecordSet>"
     _expect_value_error(lambda: list(mod.iter_qualifiers(io.BytesIO(bad))))
+
+
+def test_tree_numbers_parse_exact_and_order_preserved():
+    """A record with several tree numbers yields them in FILE order
+    (the projection and the browse answers keep the authority's own
+    ordering; a sorted() by the serving layer is for display, the
+    parse never reorders)."""
+    mod = _loader()
+    rec = (b"<DescriptorRecordSet><DescriptorRecord><DescriptorUI>D000003</DescriptorUI>"
+           b"<DescriptorName><String>Beta</String></DescriptorName>"
+           b"<TreeNumberList><TreeNumber>C10.114</TreeNumber>"
+           b"<TreeNumber>C10.114.123</TreeNumber>"
+           b"<TreeNumber>A01.234</TreeNumber></TreeNumberList>"
+           b"</DescriptorRecord></DescriptorRecordSet>")
+    got = list(mod.iter_descriptors(io.BytesIO(rec)))
+    assert got == [("D000003", "Beta", (),
+                    ("C10.114", "C10.114.123", "A01.234"))], got
+
+
+def test_malformed_tree_number_aborts():
+    # Character-safety gate (case-tolerant by design - the loader
+    # PRINTS the live census instead of assuming case); anything off
+    # the alnum-token shape is a trusted-source abort.
+    mod = _loader()
+    for bad in (b"C10 114", b"C10.-1", b"C10.", b"", b"10.114", b"C10!.1"):
+        rec = (b"<DescriptorRecordSet><DescriptorRecord><DescriptorUI>D000003</DescriptorUI>"
+               b"<DescriptorName><String>Beta</String></DescriptorName>"
+               b"<TreeNumberList><TreeNumber>" + bad +
+               b"</TreeNumber></TreeNumberList>"
+               b"</DescriptorRecord></DescriptorRecordSet>")
+        _expect_value_error(lambda r=rec: list(mod.iter_descriptors(io.BytesIO(r))))
+
+
+def test_duplicate_tree_within_record_aborts():
+    mod = _loader()
+    rec = (b"<DescriptorRecordSet><DescriptorRecord><DescriptorUI>D000003</DescriptorUI>"
+           b"<DescriptorName><String>Beta</String></DescriptorName>"
+           b"<TreeNumberList><TreeNumber>C10.114</TreeNumber>"
+           b"<TreeNumber>C10.114</TreeNumber></TreeNumberList>"
+           b"</DescriptorRecord></DescriptorRecordSet>")
+    _expect_value_error(lambda: list(mod.iter_descriptors(io.BytesIO(rec))))
+
+
+def test_missing_tree_list_yields_empty_trees():
+    # A record with no TreeNumberList is legitimate authority shape:
+    # trees is (), never an abort and never a fabricated number.
+    mod = _loader()
+    rec = b"<DescriptorRecordSet><DescriptorRecord><DescriptorUI>D000004</DescriptorUI><DescriptorName><String>Alpha</String></DescriptorName></DescriptorRecord></DescriptorRecordSet>"
+    got = list(mod.iter_descriptors(io.BytesIO(rec)))
+    assert got == [("D000004", "Alpha", (), ())], got
 
 
 def test_needs_write_gate():

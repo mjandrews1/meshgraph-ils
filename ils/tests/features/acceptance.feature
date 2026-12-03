@@ -41,6 +41,11 @@ Feature: Phase 2 acceptance criteria
     When the facet is queried with a malformed qualifier
     Then the request is rejected as a bad qualifier
 
+  Scenario: Tree browse answers the descriptor hierarchy as-of a version
+    Given a loaded descriptor carries a tree number under the release in force
+    When the tree is browsed at that tree number
+    Then the descriptor is in the subtree answer at that version
+
   # Engine layer (Gherkin promotion, Dec 1 2026): the same properties
   # verified directly against the live globals through the conftest
   # engine fixtures (ydb/tnt/mumps). These go green as their slices land

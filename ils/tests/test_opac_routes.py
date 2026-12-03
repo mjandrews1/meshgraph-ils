@@ -53,6 +53,41 @@ def test_absent_tree_returns_empty_not_error(client):
     assert r.json()["results"] == []
 
 
+def test_tree_route_answers_live_descriptor(client):
+    """Queue item 7: /opac/tree/<tree number> on the live hierarchy.
+    D009157 Myasthenia Gravis sits at C10.114 (the pilot-plan anchor
+    fact, live in the release-2026 corpus once the tree slice loads):
+    the subtree answer must contain the descriptor at its own tree
+    number, as-of the release in force."""
+    r = client.get("/opac/tree/C10.114", params={"version": "2026"})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["root"] == "C10.114"
+    hits = [x for x in body["results"] if x["dui"] == "D009157"]
+    assert hits, ("the live MG descriptor (D009157, tree C10.114) is "
+                  "missing from its own subtree answer")
+    assert hits[0]["tree_no"] == "C10.114"
+    assert hits[0]["term"] == "Myasthenia Gravis"
+
+
+def test_tree_route_malformed_is_rejected(client):
+    r = client.get("/opac/tree/10.114")
+    assert r.status_code == 400, r.text
+    assert r.json() == {"error": "bad tree number"}
+
+
+def test_browse_carries_tree_numbers(client):
+    """The descriptor browse row carries its tree numbers at the same
+    resolved version (the LBD pilot needs the dui->tree direction
+    too, not just tree->dui)."""
+    r = client.get("/opac/mesh/D009157", params={"version": "2026"})
+    assert r.status_code == 200, r.text
+    results = r.json()["results"]
+    assert results, "absent D009157 descriptor row"
+    assert "tree" in results[0]
+    assert "C10.114" in results[0]["tree"], results[0]["tree"]
+
+
 def test_facet_qual_malformed_is_rejected(client):
     """Queue item 5: a ?qual= that is not a QUI shape is a 400 with a
     named error - through the real route, never a silent ignore."""

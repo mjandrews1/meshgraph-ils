@@ -21,13 +21,23 @@ schema hook:
   succession    (pred_key, seq, tag, to_key, title)  PK pred_key+seq
   issn_redirect (source, target)                 PK source
   issn_conflict (key, cid, title)                PK key+cid
+  mesh_tree     (tree_no, dui, version, term)    PK tree_no+dui+version
 
 serial is daemon-projected (the ilszce trigger defs already log
 serial writes); succession, issn_redirect and issn_conflict are
 rebuild-backed ONLY (no trigger defs on ^suc/^issn, and the conflict
 evidence sits at a depth-4 ^entity subscript beyond the ilszce defs -
 re-run this script after any MARC load or conflict-apply run, per the
-runbook).
+runbook). mesh_tree (queue item 7) is rebuild-backed for the SAME
+class of reason: the tree evidence sits at ^entity("mesh", dui,
+"tree", tnum), a depth-4 leaf beyond the daemon's value-only mesh
+contract (the adjacency/conflict evidence class), so it converges via
+this script after any MeSH load. mesh_tree's version is the release
+in force (^load("mesh","release"), read once BEFORE any mutation: no
+release = RuntimeError fail-before-mutation, never an invented
+version), and term is denormalized from the ^entity("mesh", dui)
+value at rebuild time (the succession-carries-title precedent - the
+subtree browse answers in one select, no per-row join).
 
 abs_ptr is "" until the abstracts slice (abstracts are never in memtx at
 full scale - capacity model). link_id is "" until the linking-records
@@ -95,6 +105,9 @@ SUC_SPACE = "succession"
 ISSN_GLOBAL = "^issn"
 ISSN_SPACE = "issn_redirect"
 ISSN_CONFLICT_SPACE = "issn_conflict"
+MESH_FAMILY = "mesh"
+MESH_TREE_SPACE = "mesh_tree"
+LOAD_GLOBAL = "^load"
 BATCH_SIZE = 1000
 
 TNT_HOST = os.environ.get("TNT_HOST", "127.0.0.1")
@@ -353,6 +366,39 @@ def rebuild_issn_conflicts(flush):
     return scanned
 
 
+def rebuild_mesh_trees(flush, version):
+    """One mesh_tree tuple per ^entity("mesh", id, "tree", tnum) leaf:
+    (tnum, id, version, term). Walks every id in the mesh family (DUIs
+    and QUIs - qualifiers carry no tree subtrees, so the data() probe
+    skips them cheaply, the issn_conflict pattern). term is the
+    ^entity("mesh", id) value (the descriptor's preferred term,
+    denormalized per the succession precedent); version is the release
+    in force, supplied by the caller (read fail-before-mutation)."""
+    scanned = 0
+    cur = ""
+    while True:
+        try:
+            cur = yottadb.subscript_next(ENTITY_GLOBAL, (MESH_FAMILY, cur))
+        except yottadb.YDBNodeEnd:
+            break
+        dui = cur.decode("utf-8")
+        if yottadb.data(ENTITY_GLOBAL, (MESH_FAMILY, dui, "tree")) == 0:
+            continue
+        t = yottadb.get(ENTITY_GLOBAL, (MESH_FAMILY, dui))
+        term = t.decode("utf-8") if t is not None else ""
+        tnum = ""
+        while True:
+            try:
+                tnum = yottadb.subscript_next(
+                    ENTITY_GLOBAL, (MESH_FAMILY, dui, "tree", tnum))
+            except yottadb.YDBNodeEnd:
+                break
+            flush.add((tnum.decode("utf-8"), dui, version, term))
+            scanned += 1
+    flush.flush()
+    return scanned
+
+
 def main() -> int:
     started = time.time()
     # Fail-before-mutation gate: the wire must answer. (No release gate
@@ -383,6 +429,22 @@ def main() -> int:
                 "flips read_only off" % RECOVERY_WAIT_SECONDS)
         time.sleep(1.0)
 
+    # mesh_tree's version gate (fail-before-mutation, BEFORE the pause
+    # epoch so a trip leaves no pause node behind): tree leaves carry
+    # no version subscript of their own - the release in force is the
+    # version - so no release means the tree projection cannot be
+    # stamped honestly. The catalog spaces deliberately carry NO
+    # release gate (their tuples name their own versions; module
+    # docstring); mesh_tree is the one exception because its version
+    # is a whole-space fact, exactly like mesh_desc's.
+    rel = yottadb.get(LOAD_GLOBAL, ("mesh", "release"))
+    if rel is None:
+        raise RuntimeError(
+            'no MeSH release in force (^load("mesh","release") is '
+            "undefined); refusing to rebuild mesh_tree with an "
+            "invented version - run the MeSH load first")
+    version = rel.decode("utf-8")
+
     # Epoch pause: the daemon holds its checkpoint while this exists.
     yottadb.set(
         PAUSE_GLOBAL,
@@ -404,6 +466,8 @@ def main() -> int:
         redirects = rebuild_issn_redirects(_Flush(tnt, ISSN_SPACE))
         tnt.eval("box.space.%s:truncate()" % ISSN_CONFLICT_SPACE)
         conflicts = rebuild_issn_conflicts(_Flush(tnt, ISSN_CONFLICT_SPACE))
+        tnt.eval("box.space.%s:truncate()" % MESH_TREE_SPACE)
+        trees = rebuild_mesh_trees(_Flush(tnt, MESH_TREE_SPACE), version)
     except Exception:
         # Fail-stopped: the pause is LEFT SET on purpose.
         traceback.print_exc()
@@ -421,9 +485,9 @@ def main() -> int:
     print(
         "rebuild catalog+serving: works=%d citations=%d edges=%d "
         "serials=%d succession=%d issn_redirects=%d conflicts=%d "
-        "truncated+rewritten in %.1fs, pause released"
+        "trees=%d truncated+rewritten in %.1fs, pause released"
         % (works, works, edges, serials, sucs, redirects, conflicts,
-           time.time() - started)
+           trees, time.time() - started)
     )
     return 0
 

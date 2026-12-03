@@ -954,3 +954,62 @@ def malformed_qual_rejected(engine_ctx):
     # rejects before any engine work); this step exists so the scenario
     # reads as the contract: malformed qualifier never returns rows
     assert engine_ctx.get("qual_body") is None
+
+
+# --- Scenario: tree browse answers the hierarchy as-of a version -------
+#
+# Queue item 7, the conflict-scenario pattern: the Given walks the LIVE
+# globals for the first descriptor carrying tree evidence (skip, never
+# fail, until the tree slice's loader run has happened), the When and
+# Then read the answer the way a patron does - through the route.
+
+@given("a loaded descriptor carries a tree number under the release in force")
+def descriptor_carries_tree(engine_ctx, ydb):
+    release = _get(ydb, "^load", ("mesh", "release"))
+    if not release:
+        pytest.skip("no MeSH release in force (run the MeSH load first)")
+    for dui in _walk(ydb, "^entity", ("mesh",)):
+        if not ydb.data("^entity", ("mesh", dui, "tree")):
+            continue
+        for tnum in _walk(ydb, "^entity", ("mesh", dui, "tree")):
+            engine_ctx.update(tree_dui=dui, tree_tnum=tnum,
+                              tree_ver=release)
+            return
+    pytest.skip("no tree evidence in globals (the tree slice load "
+                "has not run)")
+
+
+@when("the tree is browsed at that tree number")
+def tree_browsed_at_tnum(engine_ctx):
+    if "tree_tnum" not in engine_ctx:
+        pytest.skip("no tree number selected in the given step")
+    with _client_or_skip() as client:
+        r = _route_or_skip(
+            client, "/opac/tree/" + engine_ctx["tree_tnum"],
+            {"version": engine_ctx["tree_ver"]})
+        assert r.status_code == 200, r.text
+        engine_ctx["tree_body"] = r.json()
+
+
+@then("the descriptor is in the subtree answer at that version")
+def descriptor_in_subtree_answer(engine_ctx):
+    body = engine_ctx["tree_body"]
+    assert body["root"] == engine_ctx["tree_tnum"]
+    assert body["version"] == engine_ctx["tree_ver"], (
+        "the subtree answer must be as-of the requested version, "
+        f"got {body['version']!r}"
+    )
+    hits = [r_ for r_ in body["results"]
+            if r_["dui"] == engine_ctx["tree_dui"]]
+    assert hits, (
+        f"descriptor {engine_ctx['tree_dui']} missing from its own "
+        f"subtree answer at {engine_ctx['tree_tnum']}"
+    )
+    # every surfaced row is the root or a dot-boundary descendant,
+    # as-of the requested version only
+    for r_ in body["results"]:
+        assert r_["tree_no"] == engine_ctx["tree_tnum"] or \
+            r_["tree_no"].startswith(engine_ctx["tree_tnum"] + "."), (
+                f"row {r_!r} is outside the subtree "
+                f"{engine_ctx['tree_tnum']!r}"
+            )

@@ -14,10 +14,28 @@ HEAD, deliberately, so the contract stays one verb):
       Descriptor rows from mesh_desc. Absent dui -> empty results, not
       5xx. version optional: LATEST LOADED version for that dui found
       projection-side (EQ on the (dui,version) tree PK with a partial
-      key returns every version row; max() picks the latest). Honest
-      TODO: this answers the descriptor row ONLY - the subtree
-      completes when tree numbers land (the mesh loader writes
-      ^entity("mesh",dui) = preferred term only today).
+      key returns every version row; max() picks the latest). Queue
+      item 7: each row now carries its tree numbers from the
+      mesh_tree projection at the same (dui, version), sorted; a
+      descriptor with no tree evidence answers "tree": [] (honest
+      empty, the absent-dui class).
+
+  GET /opac/tree/<tree number>[?version=]
+      200 {"root": t, "version": v, "results": [{"dui","tree_no",
+          "term"}]}
+      Subtree browse over the mesh_tree projection: the exact tree
+      number PLUS every descendant (tree_no == root or
+      tree_no.startswith(root + ".") - the dot boundary matters:
+      C10.1145 is a SIBLING of C10.114, never its child). Rows come
+      back in PK order (tree_no, dui), one row per (tree number,
+      descriptor), so a descriptor carrying several tree numbers in
+      the subtree appears once per number. version optional: latest
+      version among the matched rows; ?version= narrows to it (the
+      annual-release accumulation doctrine: superseded rows are
+      kept, the route answers the requested version). Malformed tree
+      number -> 400 {"error": "bad tree number"} (fail loud, never
+      silently ignored); a well-formed but unknown number is an
+      EMPTY 200 (absent subtree is an empty answer, never 5xx).
 
   GET /opac/facet/<dui>[?version=][&status=][&qual=<QUI>]
       200 {"dui": d, "version": v, "status_filter": s,
@@ -64,13 +82,13 @@ HEAD, deliberately, so the contract stays one verb):
 Every results list is hard-capped at RESULT_CAP (wire honesty: the
 window contract is enforced here, not in the client).
 
-Honest TODOs recorded here: (1) tree numbers/subtree browse completes
-when the mesh loader grows them; (2) full-scale serving is Lua inside
+Honest TODOs recorded here: (1) facet paging beyond the RESULT_CAP
+window is the recorded full-scale TODO (per-dui paging via a
+(dui,version,work_id) index or Lua-side filtering belongs to the
+full-scale migration); (2) full-scale serving is Lua inside
 Tarantool per the design (this Python tier is the pilot band, ~20ms is
-generous for it); (3) the facet fetch is one EQ select over the dui's
-rows then filter+cap - per-dui paging (a (dui,version,work_id) index
-or Lua-side filtering) belongs to the full-scale migration; (4) patron
-tokens move to the patron_token space at Phase 4.
+generous for it); (3) patron tokens move to the patron_token space at
+Phase 4.
 
 Env: OPAC_BIND (default 127.0.0.1; the guest deploy binds 0.0.0.0
 behind the guest ufw, which allows tailscale0 interface-wide and
@@ -102,10 +120,17 @@ DEFAULT_INDEXED = frozenset({"medline_indexed", "catalog_indexed"})
 KNOWN_SPACES = frozenset({
     "mesh_desc", "citation", "mesh_edge",
     "serial", "succession", "issn_redirect", "issn_conflict",
+    "mesh_tree",
 })
 MESH_DESC_SPACE = "mesh_desc"
 MESH_EDGE_SPACE = "mesh_edge"
 MESH_EDGE_DUI_INDEX = "dui_version"
+MESH_TREE_SPACE = "mesh_tree"
+MESH_TREE_DUI_INDEX = "dui_version"
+# Tree-number shape gate: the mesh_loader canon (character safety,
+# case-tolerant - the loader prints the live census; the route gate
+# mirrors the loader's TREE_RE exactly, never invents a stricter one).
+MESH_TREE_RE = re.compile(r"^[A-Za-z][A-Za-z0-9]*(\.[A-Za-z0-9]+)*$")
 # Qualifier-UI shape (the loader's own MESH_QUI_RE canon): the ?qual=
 # gate accepts exactly this and nothing else.
 MESH_QUI_RE = re.compile(r"^Q\d{6,9}$")
@@ -192,6 +217,19 @@ class TarantoolDB:
     def select(self, space, key, index=0):
         return self._run(lambda c: c.select(space, key, index=index))
 
+    def select_page(self, space, key, index=0, iterator="GE", limit=1000):
+        """Bounded-range select: one page of a GE/GT walk (the
+        subtree browse's pagination; the daemon's _select_prefix
+        pattern). iterator is the string 'GE' or 'GT'; the tarantool
+        const is resolved lazily so the module still imports without
+        the client (the engine-free service tests stub this seam)."""
+        def fn(c):
+            from tarantool.const import ITERATOR_GE, ITERATOR_GT
+            it = ITERATOR_GE if iterator == "GE" else ITERATOR_GT
+            return c.select(space, key, index=index, iterator=it,
+                             limit=limit)
+        return self._run(fn)
+
     def eval(self, text):
         return self._run(lambda c: c.eval(text))
 
@@ -221,16 +259,73 @@ def _seq_key(row):
 
 
 def browse(db, dui, version):
-    """GET /opac/mesh/<dui>: descriptor rows, latest loaded by default."""
+    """GET /opac/mesh/<dui>: descriptor rows, latest loaded by default.
+
+    Queue item 7: each row carries its tree numbers from the
+    mesh_tree projection at the same (dui, version) - one extra EQ
+    select per surfaced row (browse surfaces at most one row per
+    version of one dui, so the cost is a handful of point selects)."""
     if version:
         rows = _rows(db.select(MESH_DESC_SPACE, (dui, version)))[:RESULT_CAP]
     else:
         rows = _rows(db.select(MESH_DESC_SPACE, (dui,)))
         rows = (rows and [max(rows, key=lambda t: t[1])]) or []
-    results = [{"dui": t[0], "version": t[1], "term": t[2]}
-               for t in rows[:RESULT_CAP]]
+    rows = rows[:RESULT_CAP]
+    results = []
+    for t in rows:
+        tree_rows = _rows(db.select(
+            MESH_TREE_SPACE, (t[0], t[1]), index=MESH_TREE_DUI_INDEX))
+        results.append({
+            "dui": t[0], "version": t[1], "term": t[2],
+            "tree": sorted(r[0] for r in tree_rows),
+        })
     ver = version or (results[0]["version"] if results else "")
     return 200, {"version": ver, "results": results}
+
+
+def tree(db, tnum, version):
+    """GET /opac/tree/<tnum>: subtree browse over mesh_tree.
+
+    Exact root plus every dot-boundary descendant (C10.1145 is a
+    SIBLING of C10.114, never its child). The walk pages through the
+    PK in (tree_no, dui, version) order: all subtree rows form one
+    contiguous lexicographic block (every string sharing the prefix
+    sorts together), so the page loop stops at the first row outside
+    the block. The version defaults to the latest present among the
+    matched rows; ?version= narrows to it. RESULT_CAP applies to the
+    ANSWER, never the version resolution (the cap can never make a
+    default-version pick lie)."""
+    if not MESH_TREE_RE.match(tnum):
+        return 400, {"error": "bad tree number"}
+    matched = []
+    key = (tnum,)
+    it = "GE"
+    while True:
+        rows = _rows(db.select_page(MESH_TREE_SPACE, key, iterator=it,
+                                   limit=1000))
+        if not rows:
+            break
+        stop = False
+        for t in rows:
+            no = t[0]
+            if no != tnum and not no.startswith(tnum + "."):
+                stop = True
+                break
+            matched.append(t)
+            if len(matched) > RESULT_CAP:
+                # collect one past the cap so the cap test can bite
+                stop = True
+                break
+        if stop or len(rows) < 1000:
+            break
+        key = rows[-1][:3]
+        it = "GT"
+    if not version:
+        version = max((t[2] for t in matched), default="")
+    rows = [t for t in matched if t[2] == version]
+    results = [{"dui": t[1], "tree_no": t[0], "term": t[3]}
+               for t in rows[:RESULT_CAP]]
+    return 200, {"root": tnum, "version": version, "results": results}
 
 
 def facet(db, dui, version, status, qual=""):
@@ -361,6 +456,8 @@ def route(path_and_query, auth_header):
     db = DB
     if len(segs) == 3 and segs[0] == "opac" and segs[1] == "mesh":
         return browse(db, segs[2], _one(qs, "version"))
+    if len(segs) == 3 and segs[0] == "opac" and segs[1] == "tree":
+        return tree(db, segs[2], _one(qs, "version"))
     if len(segs) == 3 and segs[0] == "opac" and segs[1] == "facet":
         return facet(db, segs[2], _one(qs, "version"),
                     _one(qs, "status"), _one(qs, "qual"))

@@ -10,7 +10,10 @@ Bites this file must land (verified by rehearsal against deliberately
 buggy serve variants): a cap that leaks row 1001, a medline-only default
 population (catalog works must stay visible), string-sorted succession
 seqs, unresolved succession edges leaking to patrons, and a missing 403
-on a known-but-not-staff token.
+on a known-but-not-staff token. Queue item 7 adds: a naive-prefix
+subtree that leaks the C10.1145 sibling, a version-blind tree fetch,
+a pagination break past the first 1000-row page, and a silent ignore
+of a malformed tree number.
 """
 import collections.abc
 import http.client
@@ -53,7 +56,8 @@ class StubDB:
     the stub models index part offsets, not just leading fields."""
 
     # (space, index) -> 0-based first part position of that index.
-    INDEX_PARTS = {("mesh_edge", "dui_version"): 1}
+    INDEX_PARTS = {("mesh_edge", "dui_version"): 1,
+                   ("mesh_tree", "dui_version"): 1}
 
     def __init__(self, spaces):
         self.spaces = spaces
@@ -66,6 +70,25 @@ class StubDB:
         for r in rows:
             if tuple(r[off:off + width]) == tuple(key):
                 out.append(list(r))
+        return Seq(out)
+
+    def select_page(self, space, key, index=0, iterator="GE", limit=1000):
+        """Bounded GE/GT page over the tuple-sorted space (the
+        mesh_tree PK walk the subtree browse pages through; PK order
+        is whole-tuple lexicographic, the same order Tarantool's tree
+        index answers in)."""
+        off = self.INDEX_PARTS.get((space, index), 0)
+        rows = sorted(self.spaces.get(space, []), key=lambda r: list(r))
+        out = []
+        k = tuple(key)
+        for r in rows:
+            cell = tuple(r[off:off + len(key)])
+            if iterator == "GE" and cell >= k:
+                out.append(list(r))
+            elif iterator == "GT" and cell > k:
+                out.append(list(r))
+            if len(out) >= limit:
+                break
         return Seq(out)
 
     def eval(self, text):
@@ -148,6 +171,26 @@ def _stub_data():
             ("8765-4321", "9900002", "Psychological Review"),
             ("8765-4321", "9900001", "Journal of Comparative Psychology"),
         ],
+        # MeSH hierarchy projection (queue item 7). The boundary bite
+        # lives here: C10.1145 is a SIBLING of C10.114 (the dot
+        # boundary), never its child. D009157 carries a 2025 row too,
+        # so version narrowing answers the older release alone; the
+        # D000002 tree exists ONLY at 2026 so a 2025 browse answers
+        # "tree": [] (no cross-version leak).
+        "mesh_tree": [
+            ("C10.114", "D009157", "2026", "Morphine"),
+            ("C10.114", "D009157", "2025", "Morphine (old release)"),
+            ("C10.114.123.456", "D009158", "2026", "Sub Descriptor"),
+            ("C10.1145", "D000009", "2026", "Sibling Descriptor"),
+            ("D02.355.291.933.125", "D000001", "2026", "Calcimycin"),
+            ("D02.705.400.625.800", "D000002", "2026",
+             "Versioned Descriptor"),
+        ]
+        # Cap + pagination: 1001 subtree rows under C99 (page 1 holds
+        # 1000, the GT resume fetches page 2; the answer is capped at
+        # exactly 1000 and row 1001 never surfaces).
+        + [("C99.%04d" % i, "D99%04d" % i, "2026", "Cap %d" % i)
+           for i in range(1001)],
     }
 
 
@@ -203,7 +246,8 @@ def test_browse_descriptor_and_absent_dui(base_url):
     assert status == 200
     assert obj["version"] == "2026"
     assert obj["results"] == [
-        {"dui": "D009157", "version": "2026", "term": "Morphine"}
+        {"dui": "D009157", "version": "2026", "term": "Morphine",
+         "tree": ["C10.114"]}
     ]
     # Absent DUI: empty results, never 5xx.
     status, obj, _ = _jget(base_url, "/opac/mesh/D999999")
@@ -217,11 +261,17 @@ def test_browse_version_default_is_latest_loaded(base_url):
     assert status == 200
     assert obj["version"] == "2026"
     assert obj["results"][0]["term"] == "Versioned Descriptor"
-    # Explicit old version answers that version only.
+    # Queue item 7: the tree list rides the SAME resolved version as
+    # the row (no cross-version leak).
+    assert obj["results"][0]["tree"] == ["D02.705.400.625.800"]
+    # Explicit old version answers that version only - and its tree
+    # list is the honest empty (no 2026 mesh_tree row exists for
+    # D000002 at 2025).
     status, obj, _ = _jget(base_url, "/opac/mesh/D000002?version=2025")
     assert status == 200
     assert obj["version"] == "2025"
     assert obj["results"][0]["term"] == "Old Descriptor"
+    assert obj["results"][0]["tree"] == []
 
 
 def test_facet_default_population_is_indexed_fail_closed(base_url):
@@ -407,3 +457,75 @@ def test_facet_qual_rejects_malformed_shapes(base_url):
     assert obj["qual_filter"] == ""
     assert {(r["work_id"], r["status"]) for r in obj["results"]} == \
         {("w1", "medline_indexed"), ("w2", "catalog_indexed")}
+
+
+def test_tree_route_subtree_and_dot_boundary(base_url):
+    """Queue item 7: the subtree answer is the exact root plus every
+    dot-boundary descendant, in PK order - C10.1145 is a SIBLING of
+    C10.114 (the classic prefix-matching trap) and must never
+    surface."""
+    status, obj, _ = _jget(base_url, "/opac/tree/C10.114")
+    assert status == 200
+    assert obj["root"] == "C10.114"
+    assert obj["version"] == "2026"  # latest among matched rows
+    assert obj["results"] == [
+        {"dui": "D009157", "tree_no": "C10.114", "term": "Morphine"},
+        {"dui": "D009158", "tree_no": "C10.114.123.456",
+         "term": "Sub Descriptor"},
+    ]
+
+
+def test_tree_route_version_narrows(base_url):
+    # Default picks the latest version among matched rows; explicit
+    # ?version= answers that release alone (superseded rows are kept,
+    # the route answers the requested version).
+    _, obj, _ = _jget(base_url, "/opac/tree/C10.114?version=2025")
+    assert obj["version"] == "2025"
+    assert obj["results"] == [
+        {"dui": "D009157", "tree_no": "C10.114",
+         "term": "Morphine (old release)"},
+    ]
+
+
+def test_tree_route_malformed_400(base_url):
+    # The shape gate mirrors the loader's TREE_RE (character safety,
+    # case-tolerant): anything else is a named 400, never a silent
+    # ignore and never fail-open.
+    for bad in ("10.114", "C10.", "C10.-1", "C10!.1"):
+        status, obj, _ = _jget(base_url, "/opac/tree/" + bad)
+        assert status == 400, (bad, status, obj)
+        assert obj == {"error": "bad tree number"}
+    # case-tolerant by design: lowercase is a WELL-FORMED number (the
+    # census records noncanonical shapes, the route never invents a
+    # stricter gate than the loader's).
+    status, obj, _ = _jget(base_url, "/opac/tree/c10.114")
+    assert status == 200, obj
+
+
+def test_tree_route_absent_200_empty(base_url):
+    # A well-formed but unknown tree number is an EMPTY 200 (absent
+    # subtree is an empty answer, never 5xx).
+    status, obj, _ = _jget(base_url, "/opac/tree/C99.999.999")
+    assert (status, obj) == (200, {"root": "C99.999.999", "version": "",
+                                   "results": []})
+
+
+def test_tree_route_cap_and_pagination(base_url):
+    """1001 subtree rows under C99: the answer is hard-capped at 1000
+    (row 1001 never surfaces), and the walk pages GT through the PK
+    (page 1 holds 1000 rows, the resume fetches the rest)."""
+    status, obj, _ = _jget(base_url, "/opac/tree/C99")
+    assert status == 200
+    assert len(obj["results"]) == 1000
+    assert obj["results"][0]["tree_no"] == "C99.0000"
+    # the sibling boundary still holds inside the paged walk
+    assert all(r["tree_no"].startswith("C99.")
+               for r in obj["results"])
+
+
+def test_staff_space_mesh_tree_count(base_url):
+    """The new space joins the staff-count allowlist (KNOWN_SPACES):
+    6 fixture rows + 1001 cap rows."""
+    status, obj, _ = _jget(base_url, "/staff/space/mesh_tree/count",
+                          auth="Bearer stafftok")
+    assert (status, obj) == (200, {"space": "mesh_tree", "count": 1007})

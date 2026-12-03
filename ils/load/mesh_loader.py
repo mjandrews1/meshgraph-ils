@@ -9,7 +9,30 @@ qualifier-enrichment slice) the qualifier authority qual{release}.xml
 into ^entity("mesh", <QualifierUI>) = preferred term and the
 descriptor-qualifier adjacency from the desc file's
 AllowableQualifiersList into
-^entity("mesh", <dui>, "qual", <qui>) = <authority name>.
+^entity("mesh", <dui>, "qual", <qui>) = <authority name>, and (queue
+item 7, tree-number slice) the descriptor record's TreeNumberList into
+^entity("mesh", <dui>, "tree", <tree number>) = <tree number>.
+
+Tree-number design (queue item 7; the thesaurus HIERARCHY, the
+Swanson/LBD pilot's traversal layer):
+  * Each tree number lands as a depth-4 evidence leaf under the
+    descriptor: ^entity("mesh", dui, "tree", tnum) = tnum (the
+    adjacency precedent exactly - inside the existing ilszce4
+    trigger contract, benign daemon upserts proven live at 633,885
+    adjacency writes; the leaf VALUE is the number itself so re-runs
+    are exact skip-unchanged, no ^zchg churn).
+  * The parse gate is CHARACTER SAFETY, not case: TREE_RE accepts a
+    letter root then dot-separated alphanumeric tokens (case
+    tolerant), because the live corpus is PRINTED, not assumed: the
+    loader reports the noncanonical census (every tree number off
+    the classic ^[A-Z]digits(.digits)* shape, with examples). The
+    recorded "Ccd"-class residue question resolves from that printed
+    census; noncanonical shapes are KEPT either way (never dropped,
+    never repaired - the kept-never-dropped doctrine).
+  * A tree number carried by TWO descriptors is an NLM
+    cross-record fact: counted + WARNed, kept (the name_mismatch
+    precedent). A descriptor with no TreeNumberList is legitimate
+    empty (same class as a missing AllowableQualifiersList).
 
 Design contracts honored (recorded decisions, not re-derived here):
   * MeSH thesaurus is the graph FOUNDATION layer; NLM's authority is
@@ -20,9 +43,10 @@ Design contracts honored (recorded decisions, not re-derived here):
     write is a depth-4 ^entity write, INSIDE the existing ilszce4
     trigger contract, zero new plumbing; the daemon's mesh reconcile
     reads the node VALUE only, so adjacency writes are benign upserts
-    of identical mesh_desc tuples. Remaining descriptor record (tree
-    numbers, version-structured indexing edges) lands with later
-    slices; mesh_desc's version-structured shape is owned by the
+    of identical mesh_desc tuples (the tree evidence write is the
+    same depth-4 shape and the same benign class). Remaining
+    descriptor record (version-structured indexing edges) lands with
+    later slices; mesh_desc's version-structured shape is owned by the
     rebuild slice.
   * Loaders write globals; the ZCHGTRIG trigger publishes every write
     to ^zchg; the sync daemon projects into mesh_desc ("loaders write
@@ -90,6 +114,14 @@ ENTITY_FAMILY = "mesh"
 LOAD_GLOBAL = "^load"
 DUI_RE = re.compile(r"^D\d{6,9}$")
 QUI_RE = re.compile(r"^Q\d{6,9}$")
+# Tree-number shape gate (character safety, case-tolerant: see the
+# module docstring's census contract). Malformed = trusted-source
+# abort, same class as the DUI/QUI gates.
+TREE_RE = re.compile(r"^[A-Za-z][A-Za-z0-9]*(\.[A-Za-z0-9]+)*$")
+# The classic MeSH tree shape (single uppercase-letter family root,
+# dot-separated digit groups). Purely a CENSUS reference - matching
+# failures are counted + reported, never dropped.
+CANONICAL_TREE_RE = re.compile(r"^[A-Z]\d+(\.\d+)*$")
 
 
 def resolve_ydb_dist():
@@ -165,13 +197,16 @@ def download(url, dest, expect_gzip=True):
 
 
 def iter_descriptors(stream):
-    """Stream (DescriptorUI, preferred term, adjacency) from the MeSH XML.
+    """Stream (DescriptorUI, preferred term, adjacency, tree numbers)
+    from the MeSH XML.
 
     adjacency is a tuple of (QualifierUI, name) pairs from the record's
     AllowableQualifiersList (the authority's name at descriptor-record
     level); a record with no list yields () - legitimate, not an abort
-    (not every descriptor allows qualifiers). elem.clear() after every
-    record: iterparse RETAINS the tree by
+    (not every descriptor allows qualifiers). trees is the record's
+    TreeNumberList in file order; a record with no list yields () -
+    legitimate too (not every descriptor sits in the tree). elem.clear()
+    after every record: iterparse RETAINS the tree by
     default, and the full release is ~300 MB decompressed (an
     extraction script OOMed live in rehearsal exactly this way).
     """
@@ -185,6 +220,9 @@ def iter_descriptors(stream):
                 (qr.findtext("QualifierReferredTo/QualifierUI") or "",
                  qr.findtext("QualifierReferredTo/QualifierName/String") or "")
                 for qr in elem.findall("AllowableQualifiersList/AllowableQualifier"))
+            trees = tuple(
+                (tn.text or "")
+                for tn in elem.findall("TreeNumberList/TreeNumber"))
         finally:
             elem.clear()
         if not DUI_RE.match(dui):
@@ -200,7 +238,16 @@ def iter_descriptors(stream):
                 raise ValueError(
                     "empty qualifier name for %r/%r (trusted source, aborting)"
                     % (dui, qui))
-        yield dui, label, quals
+        for tnum in trees:
+            if not tnum or not TREE_RE.match(tnum):
+                raise ValueError(
+                    "malformed tree number %r on %r (trusted source, aborting)"
+                    % (tnum, dui))
+        if len(set(trees)) != len(trees):
+            raise ValueError(
+                "duplicate tree number within record %r (trusted source, aborting)"
+                % dui)
+        yield dui, label, quals, trees
 
 
 def iter_qualifiers(stream):
@@ -274,9 +321,15 @@ def main(argv=None):
     adj_names = {}
     nonascii = 0
     nonascii_example = ""
+    treewritten = treeunchanged = 0
+    tree_dupe_pairs = 0
+    tree_noncanon = 0
+    tree_noncanon_example = ""
+    no_tree_descriptors = 0
+    tree_owner = {}
     t0 = time.perf_counter()
     with gzip.open(dest, "rt", encoding="utf-8") as stream:
-        for dui, label, quals in iter_descriptors(stream):
+        for dui, label, quals, trees in iter_descriptors(stream):
             seen += 1
             if dui in duis:
                 raise ValueError("duplicate DescriptorUI %r (trusted source, aborting)" % dui)
@@ -303,6 +356,27 @@ def main(argv=None):
                     adjwritten += 1
                 else:
                     adjunchanged += 1
+            if not trees:
+                # no TreeNumberList: legitimate authority shape (same
+                # class as a missing AllowableQualifiersList), recorded
+                # in the census, never an abort
+                no_tree_descriptors += 1
+            for tnum in trees:
+                if not CANONICAL_TREE_RE.match(tnum):
+                    tree_noncanon += 1
+                    tree_noncanon_example = tree_noncanon_example or tnum
+                first_owner = tree_owner.setdefault(tnum, dui)
+                if first_owner != dui:
+                    # one tree number, two descriptors: an NLM
+                    # cross-record fact, counted + WARNed, kept
+                    tree_dupe_pairs += 1
+                if _needs_write(
+                        yottadb.get(ENTITY_GLOBAL, (ENTITY_FAMILY, dui, "tree", tnum)),
+                        tnum):
+                    yottadb.set(ENTITY_GLOBAL, (ENTITY_FAMILY, dui, "tree", tnum), tnum)
+                    treewritten += 1
+                else:
+                    treeunchanged += 1
             if args.max and seen >= args.max:
                 break
     elapsed = time.perf_counter() - t0
@@ -329,11 +403,27 @@ def main(argv=None):
                 "%s,%d,%d,%d,%d,%d,%d,%s" % (
                     args.release, qseen, qwritten, qunchanged,
                     adjpairs, adjwritten, adjunchanged, flag))
+    yottadb.set(LOAD_GLOBAL, ("mesh", "trees", ts),
+                "%s,%d,%d,%d,%d,%d,%d,%s" % (
+                    args.release, treewritten + treeunchanged, treewritten,
+                    treeunchanged, tree_dupe_pairs, tree_noncanon,
+                    no_tree_descriptors, flag))
 
     print("MeSH load release=%s source=%s" % (args.release, url))
     print("  descriptors: seen=%d written=%d unchanged=%d (%s)" % (seen, written, unchanged, flag))
     print("  qualifiers: seen=%d written=%d unchanged=%d" % (qseen, qwritten, qunchanged))
     print("  adjacency: pairs=%d written=%d unchanged=%d" % (adjpairs, adjwritten, adjunchanged))
+    print("  tree numbers: total=%d written=%d unchanged=%d no-tree-descriptors=%d"
+          % (treewritten + treeunchanged, treewritten, treeunchanged,
+             no_tree_descriptors))
+    if tree_dupe_pairs:
+        print("  WARNING: %d tree number(s) carried by more than one descriptor "
+              "(kept as written per descriptor; NLM cross-record fact)"
+              % tree_dupe_pairs)
+    print("  tree census: noncanonical=%d%s" % (
+        tree_noncanon,
+        " e.g. %r" % tree_noncanon_example if tree_noncanon_example
+        else " (0: every number matches the classic letter+digits shape)"))
     if missing:
         print("  WARNING: %d adjacency QUIs name qualifiers never loaded %s "
               "(kept as adjacency evidence; NLM cross-file fact)"
