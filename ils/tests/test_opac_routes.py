@@ -21,6 +21,11 @@ OPAC_URL = os.environ.get("OPAC_URL")
 # the gate here is the pilot band, so pilot-scale greens stay honest.
 PILOT_MAX_MS = 20.0
 
+# Wire window contract: the mirror of RESULT_CAP in ils/opac/serve.py
+# (every results list is hard-capped endpoint-side; enforced by
+# test_result_window_is_hard_capped below).
+RESULT_CAP = 1000
+
 pytestmark = [
     pytest.mark.phase2,
     pytest.mark.skipif(not OPAC_URL, reason="OPAC_URL not set (Phase 2+ route tests)"),
@@ -57,10 +62,24 @@ def test_facet_qual_malformed_is_rejected(client):
 
 
 def test_facet_qual_narrows_never_widens(client):
-    """Queue item 5 narrowing property on live data: D003695 + Q000379
-    is census-proven live (951 methods pairs, catline, Dec 3 2026), so
-    the filtered facet must be a NON-EMPTY subset of the unfiltered
-    one - the filter narrows, never widens, never fabricates."""
+    """Queue item 5 narrowing property on live data, through the wire
+    window. D003695 + Q000379 is census-proven live (951 methods
+    pairs, catline, Dec 3 2026), so the filtered facet must answer
+    NON-EMPTY and strictly narrower than the unfiltered one.
+
+    Window honesty (found live Dec 3 2026, first suite3 run): the
+    facet response is hard-capped at RESULT_CAP endpoint-side, and
+    D003695's unfiltered status=all population OVERFLOWS the
+    1000-row window, so the unfiltered response is a truncated head
+    - a full-set subset assert through the wire is vacuously
+    falsifiable (the filtered 951 legitimately carry works beyond
+    window position 1000 in select order; the endpoint kept its
+    recorded window contract, paging is the recorded full-scale
+    TODO). Cardinality narrowing min(CAP,F) <= min(CAP,U) holds
+    through the window for any subset filter; the set-subset form is
+    asserted only when the base window is NOT capped. The
+    every-result-carries-the-leaf guarantee stays with the
+    engine-visible acceptance scenario."""
     base = client.get("/opac/facet/D003695", params={"status": "all"})
     assert base.status_code == 200, base.text
     r = client.get("/opac/facet/D003695",
@@ -73,7 +92,14 @@ def test_facet_qual_narrows_never_widens(client):
                 for x in base.json()["results"]}
     assert got, ("census-proven live leaf (951 methods pairs on "
                  "D003695) answered empty")
-    assert got <= base_got, "qual filter must narrow, never widen"
+    assert got != base_got, (
+        "qual= had no effect through the route (silent ignore)")
+    assert len(got) <= len(base_got), (
+        "qual filter must narrow, never widen (window cardinality)")
+    if len(base_got) < RESULT_CAP:
+        # Base window carries the full population: the strict subset
+        # form is checkable through the wire.
+        assert got <= base_got, "qual filter must narrow, never widen"
 
 
 def test_result_window_is_hard_capped(client):
