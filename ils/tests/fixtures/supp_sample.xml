@@ -23,6 +23,11 @@
                   (name-mismatch WARN), and a mapped QualifierName
                   disagreeing with the loaded qualifier term
                   (qual-mismatch WARN)
+    C000005      the leading-asterisk legs (a LIVE corpus fact the DTD
+                  does not promise, first live abort Dec 4 2026: NLM
+                  ships mapped UIs like *D001561 on C000002 in supp2026):
+                  *D000001 and *D000002~*Q000008, stripped at parse,
+                  censused star-dui=2 star-qui=1, written as PLAIN UIs
   C000001 carries an SCRClass attribute to prove attribute tolerance
   (SCRClass is skipped by design, a recorded residue). No DOCTYPE:
   ElementTree never fetches external DTDs and the fixture must not
@@ -127,6 +132,28 @@
         <QualifierReferredTo>
           <QualifierUI>Q000008</QualifierUI>
           <QualifierName><String>wrong qualifier name</String></QualifierName>
+        </QualifierReferredTo>
+      </HeadingMappedTo>
+    </HeadingMappedToList>
+  </SupplementalRecord>
+  <SupplementalRecord SCRClass="1">
+    <SupplementalRecordUI>C000005</SupplementalRecordUI>
+    <SupplementalRecordName><String>Synthetic SCR Five</String></SupplementalRecordName>
+    <HeadingMappedToList>
+      <HeadingMappedTo>
+        <DescriptorReferredTo>
+          <DescriptorUI>*D000001</DescriptorUI>
+          <DescriptorName><String>Calcimycin</String></DescriptorName>
+        </DescriptorReferredTo>
+      </HeadingMappedTo>
+      <HeadingMappedTo>
+        <DescriptorReferredTo>
+          <DescriptorUI>*D000002</DescriptorUI>
+          <DescriptorName><String>Temefos</String></DescriptorName>
+        </DescriptorReferredTo>
+        <QualifierReferredTo>
+          <QualifierUI>*Q000008</QualifierUI>
+          <QualifierName><String>administration &amp; dosage</String></QualifierName>
         </QualifierReferredTo>
       </HeadingMappedTo>
     </HeadingMappedToList>

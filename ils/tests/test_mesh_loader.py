@@ -11,6 +11,9 @@ the sandbox cannot reach the ~100MB supp authority - its element shape
 is grounded from NLM's published
 nlmsupplementalrecordset_20270101.dtd (fetched Dec 4 2026) and the
 real-byte gate is the live mesh_loader run (see the fixture header).
+The fixture's C000005 record encodes the first LIVE-corpus discovery
+(the leading-asterisk mapped UIs that aborted the first live run,
+Dec 4 2026); every other shape in it is DTD-derived.
 
 The loader is imported lazily by file path (spec_from_file_location) so
 test collection is safe on any machine without YottaDB bindings or the
@@ -264,7 +267,9 @@ def test_supp_fixture_parses_exact():
     """The DTD-derived bite-garden fixture (see its header): file order
     preserved, mappings flattened across HeadingMappedToList blocks,
     and the C000002 duplicate pair yielded RAW (iter_supplementals
-    never dedupes - dedupe is main()'s job, pinned by the e2e below)."""
+    never dedupes - dedupe is main()'s job, pinned by the e2e below).
+    The C000005 leading-asterisk legs yield PLAIN UIs (the star is a
+    parse-layer census fact; stats-less callers see no difference)."""
     mod = _loader()
     with open(SUPP_FIXTURE, "rb") as f:
         got = list(mod.iter_supplementals(f))
@@ -282,6 +287,9 @@ def test_supp_fixture_parses_exact():
          (("D000099", "Unloaded Descriptor", "", ""),
           ("D000001", "Calcimycin Mismatch", "", ""),
           ("D000001", "Calcimycin", "Q000008", "wrong qualifier name"))),
+        ("C000005", "Synthetic SCR Five",
+         (("D000001", "Calcimycin", "", ""),
+          ("D000002", "Temefos", "Q000008", "administration & dosage"))),
     ], got
 
 
@@ -398,6 +406,69 @@ def test_empty_mapped_qual_name_aborts():
     _expect_value_error(lambda: list(mod.iter_supplementals(io.BytesIO(bad))))
 
 
+def test_star_prefixed_uis_stripped_and_censused():
+    """LIVE CORPUS FACT (first live abort, Dec 4 2026): NLM ships a
+    single leading asterisk on mapped UIs - "*D001561" on C000002 in
+    supp2026, an in-band notation the published DTD does not promise
+    and the data-elements pages do not document. Contract: strip one
+    star at parse (all three UI positions), count per position into
+    the caller's optional stats dict, yield the PLAIN UIs so node and
+    leaf keys join with mesh_desc; the star is a census fact, never a
+    written value."""
+    mod = _loader()
+    rec = (b"<SupplementalRecordSet><SupplementalRecord>"
+           b"<SupplementalRecordUI>*C000006</SupplementalRecordUI>"
+           b"<SupplementalRecordName><String>Starred</String></SupplementalRecordName>"
+           b"<HeadingMappedToList><HeadingMappedTo>"
+           b"<DescriptorReferredTo><DescriptorUI>*D000001</DescriptorUI>"
+           b"<DescriptorName><String>Calcimycin</String></DescriptorName>"
+           b"</DescriptorReferredTo>"
+           b"<QualifierReferredTo><QualifierUI>*Q000008</QualifierUI>"
+           b"<QualifierName><String>administration &amp; dosage</String></QualifierName>"
+           b"</QualifierReferredTo></HeadingMappedTo></HeadingMappedToList>"
+           b"</SupplementalRecord></SupplementalRecordSet>")
+    stats = {}
+    got = list(mod.iter_supplementals(io.BytesIO(rec), stats))
+    assert got == [("C000006", "Starred",
+                    (("D000001", "Calcimycin", "Q000008",
+                      "administration & dosage"),))], got
+    assert stats == {"star_cui": 1, "star_dui": 1, "star_qui": 1}, stats
+    # stats is OPTIONAL: the no-stats call path (every pre-star test)
+    # is unchanged
+    got2 = list(mod.iter_supplementals(io.BytesIO(rec)))
+    assert got2 == got, got2
+
+
+def test_double_star_mapped_dui_still_aborts():
+    # the strip is ONE asterisk only: what remains faces the same
+    # character-safety gates, so "**D..." aborts (fail loud)
+    mod = _loader()
+    bad = (b"<SupplementalRecordSet><SupplementalRecord>"
+           b"<SupplementalRecordUI>C000007</SupplementalRecordUI>"
+           b"<SupplementalRecordName><String>BadMap</String></SupplementalRecordName>"
+           b"<HeadingMappedToList><HeadingMappedTo>"
+           b"<DescriptorReferredTo><DescriptorUI>**D000001</DescriptorUI>"
+           b"<DescriptorName><String>Calcimycin</String></DescriptorName>"
+           b"</DescriptorReferredTo></HeadingMappedTo></HeadingMappedToList>"
+           b"</SupplementalRecord></SupplementalRecordSet>")
+    _expect_value_error(lambda: list(mod.iter_supplementals(io.BytesIO(bad))))
+
+
+def test_star_then_malformed_mapped_dui_still_aborts():
+    # "*X123": the star strips, the remainder fails the D-gate -> the
+    # same trusted-source abort as ever (one annotation, one doctrine)
+    mod = _loader()
+    bad = (b"<SupplementalRecordSet><SupplementalRecord>"
+           b"<SupplementalRecordUI>C000008</SupplementalRecordUI>"
+           b"<SupplementalRecordName><String>BadMap</String></SupplementalRecordName>"
+           b"<HeadingMappedToList><HeadingMappedTo>"
+           b"<DescriptorReferredTo><DescriptorUI>*X123</DescriptorUI>"
+           b"<DescriptorName><String>bogus</String></DescriptorName>"
+           b"</DescriptorReferredTo></HeadingMappedTo></HeadingMappedToList>"
+           b"</SupplementalRecord></SupplementalRecordSet>")
+    _expect_value_error(lambda: list(mod.iter_supplementals(io.BytesIO(bad))))
+
+
 # --- SCR main() end-to-end (FakeYDB seam, the marc-loader precedent) ---
 
 class _FakeYDB:
@@ -447,12 +518,14 @@ def test_main_end_to_end_scr(tmp_path, monkeypatch, capsys):
     assert "descriptors: seen=2 written=2 unchanged=0 (full)" in out
     assert "qualifiers: seen=3 written=3 unchanged=0" in out
     assert fake.tree[("^entity", ("mesh", "D000001"))] == b"Calcimycin"
-    # SCR pass: 4 nodes, 8 distinct mapped_to leaves (the C000002 pair
-    # duplicate collapses to one leaf and is counted), all cross-check
-    # WARNs fire, the census prints the C+6/C+9 mix
-    assert "supplemental records: seen=4 written=4 unchanged=0 (full)" in out
-    assert "mapped-to: pairs=8 written=8 unchanged=0 dupes=1" in out
-    assert "scr census: c6=3 c9=1 no-mapping=0 nonascii=0" in out
+    # SCR pass: 5 nodes, 10 distinct mapped_to leaves (the C000002 pair
+    # duplicate collapses to one leaf and is counted; the C000005 star
+    # legs strip to plain UI keys), all cross-check WARNs fire, the
+    # census prints the C+6/C+9 mix and the star census
+    assert "supplemental records: seen=5 written=5 unchanged=0 (full)" in out
+    assert "mapped-to: pairs=10 written=10 unchanged=0 dupes=1" in out
+    assert ("scr census: c6=4 c9=1 no-mapping=0 nonascii=0 "
+            "star-cui=0 star-dui=2 star-qui=1") in out
     assert "WARNING: 1 mapped-to DUIs name descriptors not loaded" in out
     assert "D000099" in out
     assert "WARNING: 1 mapped-to descriptor names disagree" in out
@@ -468,6 +541,10 @@ def test_main_end_to_end_scr(tmp_path, monkeypatch, capsys):
     assert ("^entity", ("mesh", "C000002", "mapped_to", "2")) not in fake.tree
     # the missing-dui mapping is KEPT as evidence, never dropped
     assert fake.tree[("^entity", ("mesh", "C000003", "mapped_to", "1"))] == b"D000099"
+    # the star-prefixed legs (live corpus notation, first live abort
+    # Dec 4 2026): stripped to PLAIN UI keys, the tilde join intact
+    assert fake.tree[("^entity", ("mesh", "C000005", "mapped_to", "1"))] == b"D000001"
+    assert fake.tree[("^entity", ("mesh", "C000005", "mapped_to", "2"))] == b"D000002~Q000008"
     # ^load bookkeeping: supp_source + the scrs runs tuple
     assert ("^load", ("mesh", "supp_source")) in fake.tree
     assert any(k[0] == "^load" and k[1][:2] == ("mesh", "scrs")
@@ -490,8 +567,8 @@ def test_main_scr_idempotent_re_run(tmp_path, monkeypatch, capsys):
     # (release/source/qual_source/supp_source same-key, asof + four
     # ts-keyed runs tuples)
     assert fake.sets - sets_before == 9
-    assert "supplemental records: seen=4 written=0 unchanged=4 (full)" in out
-    assert "mapped-to: pairs=8 written=0 unchanged=8 dupes=1" in out
+    assert "supplemental records: seen=5 written=0 unchanged=5 (full)" in out
+    assert "mapped-to: pairs=10 written=0 unchanged=10 dupes=1" in out
     assert "descriptors: seen=2 written=0 unchanged=2 (full)" in out
 
 

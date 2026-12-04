@@ -74,7 +74,22 @@ chemical/drug intermediate layer):
     with the loaded descriptor term (per distinct DUI), mapping
     QualifierName disagreeing with the loaded qualifier term (per
     distinct QUI). SCR census: C+6 vs C+9 UI mix, non-ascii names
-    count (never an abort), records-with-no-mapping count.
+    count (never an abort), records-with-no-mapping count, and the
+    leading-asterisk census below.
+  * The live corpus prints in-band NLM notation the DTD-derived
+    fixture could not carry (first live abort, Dec 4 2026:
+    "*D001561" mapped on C000002 - the DTD defines DescriptorUI as
+    plain content, but NLM ships a leading asterisk there; the
+    published XML data-elements pages carry no asterisk note, so
+    the notation is recorded from the corpus itself): a SINGLE
+    leading "*" on the SupplementalRecordUI, a mapped DescriptorUI,
+    or a mapped QualifierUI is STRIPPED at parse time and counted
+    per position in the SCR census (star-cui/star-dui/star-qui) -
+    never written, because node and leaf keys must be plain UIs to
+    join with mesh_desc. The strip is one asterisk only: what
+    remains passes the same character-safety gates, so "**D..." or
+    "*X..." aborts exactly as before (fail loud; the 022-$l /
+    6XX-no-$a lesson, a third time).
   * SKIPPED BY DESIGN (recorded residue): SCRClass (the 1-6
     attribute), Note, Frequency, DateIntroduced,
     PreviousIndexingList, IndexingInformationList, SourceList, and
@@ -366,7 +381,13 @@ def _open_text(path):
     return open(path, "rt", encoding="utf-8")
 
 
-def iter_supplementals(stream):
+def _bump(stats, key):
+    """Count one parse-layer census fact into the optional stats dict."""
+    if stats is not None:
+        stats[key] = stats.get(key, 0) + 1
+
+
+def iter_supplementals(stream, stats=None):
     """Stream (SCRUI, preferred name, mappings) from supp{release}.xml.
 
     mappings is a tuple of (dui, dui_name, qui, qui_name) in FILE
@@ -384,16 +405,32 @@ def iter_supplementals(stream):
     tree-number abort; see the module docstring). Same streaming
     contract as iter_descriptors: the supp file decompresses larger
     than desc, and elem.clear() after every record is load-bearing.
+
+    NLM in-band notation (live corpus fact, first live abort Dec 4
+    2026): a SINGLE leading "*" on the SupplementalRecordUI, a mapped
+    DescriptorUI, or a mapped QualifierUI is stripped at parse time
+    and counted into stats (an optional dict the caller supplies) as
+    star_cui/star_dui/star_qui - the yielded SCRUI and mapping carry
+    the PLAIN UIs, because node and leaf keys must join with
+    mesh_desc; the annotation is a census fact, never a written
+    value. The strip is one asterisk only; what remains faces the
+    same character-safety gates, so "**D..." or "*X..." aborts.
     """
     for _event, elem in ET.iterparse(stream, events=("end",)):
         if elem.tag != "SupplementalRecord":
             continue
         try:
             cui = elem.findtext("SupplementalRecordUI") or ""
+            if cui.startswith("*"):
+                cui = cui[1:]
+                _bump(stats, "star_cui")
             label = elem.findtext("SupplementalRecordName/String") or ""
             mappings = []
             for mt in elem.findall("HeadingMappedToList/HeadingMappedTo"):
                 dui = mt.findtext("DescriptorReferredTo/DescriptorUI") or ""
+                if dui.startswith("*"):
+                    dui = dui[1:]
+                    _bump(stats, "star_dui")
                 dname = (
                     mt.findtext("DescriptorReferredTo/DescriptorName/String")
                     or "")
@@ -402,6 +439,9 @@ def iter_supplementals(stream):
                     qui = qname = ""
                 else:
                     qui = qref.findtext("QualifierUI") or ""
+                    if qui.startswith("*"):
+                        qui = qui[1:]
+                        _bump(stats, "star_qui")
                     qname = qref.findtext("QualifierName/String") or ""
                     if not QUI_RE.match(qui):
                         raise ValueError(
@@ -566,9 +606,10 @@ def main(argv=None):
     s_dnames = {}
     s_qnames = {}
     scuis = set()
+    sstats = {}
     st0 = time.perf_counter()
     with _open_text(sdest) as stream:
-        for cui, label, mappings in iter_supplementals(stream):
+        for cui, label, mappings in iter_supplementals(stream, sstats):
             sseen += 1
             if cui in scuis:
                 raise ValueError(
@@ -666,9 +707,11 @@ def main(argv=None):
                     treeunchanged, tree_dupe_pairs, tree_noncanon,
                     no_tree_descriptors, flag))
     yottadb.set(LOAD_GLOBAL, ("mesh", "scrs", ts),
-                "%s,%d,%d,%d,%d,%d,%d,%s" % (
+                "%s,%d,%d,%d,%d,%d,%d,%d,%d,%d,%s" % (
                     args.release, sseen, swritten, sunchanged,
-                    sleaf_written, sleaf_unchanged, s_dupes, flag))
+                    sleaf_written, sleaf_unchanged, s_dupes,
+                    sstats.get("star_cui", 0), sstats.get("star_dui", 0),
+                    sstats.get("star_qui", 0), flag))
 
     print("MeSH load release=%s source=%s" % (args.release, url))
     print("  descriptors: seen=%d written=%d unchanged=%d (%s)" % (seen, written, unchanged, flag))
@@ -690,8 +733,11 @@ def main(argv=None):
     print("  mapped-to: pairs=%d written=%d unchanged=%d dupes=%d"
           % (sleaf_written + sleaf_unchanged, sleaf_written, sleaf_unchanged,
              s_dupes))
-    print("  scr census: c6=%d c9=%d no-mapping=%d nonascii=%d%s"
+    print("  scr census: c6=%d c9=%d no-mapping=%d nonascii=%d "
+          "star-cui=%d star-dui=%d star-qui=%d%s"
           % (s_ui6, s_ui9, s_no_mapping, s_nonascii,
+             sstats.get("star_cui", 0), sstats.get("star_dui", 0),
+             sstats.get("star_qui", 0),
              " e.g. %r" % s_nonascii_example if s_nonascii_example
              else ""))
     if s_missing:
