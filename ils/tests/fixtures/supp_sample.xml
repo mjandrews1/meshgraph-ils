@@ -1,0 +1,134 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  supp_sample.xml - DTD-DERIVED SYNTHETIC fixture for the SCR parse
+  contract (queue item 14).
+
+  NOT carved from supp2026 (the desc/qual fixtures' gold standard): the
+  sandbox cannot reach the ~100MB authority. The element shape is
+  grounded from NLM's published DTD nlmsupplementalrecordset_20270101.dtd
+  (fetched Dec 4 2026 from MESH_FILES/xmlmesh/DTD/; its revision notes
+  read "20260101 to 20270101 No changes", so the 2026 release file
+  carries this shape). The real-byte gate is the LIVE mesh_loader run;
+  if NLM ships a shape the DTD does not promise, the trusted-source
+  abort fires there. All UIs and names below are SYNTHETIC.
+
+  The four records are a deliberate bite garden:
+    C000001       a plain mapping + a descriptor+qualifier mapping
+    C000000001    the C+9 gate leg, mapping across TWO list blocks
+    C000002      the DUPLICATE (dui,qui) pair across two list blocks
+                  (raw-kept by iter_supplementals, deduped+counted by main)
+    C000003      the cross-check bites: a mapping to a descriptor
+                  outside desc_sample.xml (missing-dui WARN), a mapped
+                  DescriptorName disagreeing with the loaded term
+                  (name-mismatch WARN), and a mapped QualifierName
+                  disagreeing with the loaded qualifier term
+                  (qual-mismatch WARN)
+  C000001 carries an SCRClass attribute to prove attribute tolerance
+  (SCRClass is skipped by design, a recorded residue). No DOCTYPE:
+  ElementTree never fetches external DTDs and the fixture must not
+  depend on one being present.
+-->
+<SupplementalRecordSet LanguageCode="eng">
+  <SupplementalRecord SCRClass="1">
+    <SupplementalRecordUI>C000001</SupplementalRecordUI>
+    <SupplementalRecordName><String>Synthetic SCR One</String></SupplementalRecordName>
+    <HeadingMappedToList>
+      <HeadingMappedTo>
+        <DescriptorReferredTo>
+          <DescriptorUI>D000001</DescriptorUI>
+          <DescriptorName><String>Calcimycin</String></DescriptorName>
+        </DescriptorReferredTo>
+      </HeadingMappedTo>
+      <HeadingMappedTo>
+        <DescriptorReferredTo>
+          <DescriptorUI>D000001</DescriptorUI>
+          <DescriptorName><String>Calcimycin</String></DescriptorName>
+        </DescriptorReferredTo>
+        <QualifierReferredTo>
+          <QualifierUI>Q000008</QualifierUI>
+          <QualifierName><String>administration &amp; dosage</String></QualifierName>
+        </QualifierReferredTo>
+      </HeadingMappedTo>
+    </HeadingMappedToList>
+  </SupplementalRecord>
+  <SupplementalRecord SCRClass="3">
+    <SupplementalRecordUI>C000000001</SupplementalRecordUI>
+    <SupplementalRecordName><String>Synthetic SCR Nine</String></SupplementalRecordName>
+    <HeadingMappedToList>
+      <HeadingMappedTo>
+        <DescriptorReferredTo>
+          <DescriptorUI>D000002</DescriptorUI>
+          <DescriptorName><String>Temefos</String></DescriptorName>
+        </DescriptorReferredTo>
+      </HeadingMappedTo>
+    </HeadingMappedToList>
+    <HeadingMappedToList>
+      <HeadingMappedTo>
+        <DescriptorReferredTo>
+          <DescriptorUI>D000002</DescriptorUI>
+          <DescriptorName><String>Temefos</String></DescriptorName>
+        </DescriptorReferredTo>
+        <QualifierReferredTo>
+          <QualifierUI>Q000008</QualifierUI>
+          <QualifierName><String>administration &amp; dosage</String></QualifierName>
+        </QualifierReferredTo>
+      </HeadingMappedTo>
+    </HeadingMappedToList>
+  </SupplementalRecord>
+  <SupplementalRecord SCRClass="1">
+    <SupplementalRecordUI>C000002</SupplementalRecordUI>
+    <SupplementalRecordName><String>Synthetic SCR Two</String></SupplementalRecordName>
+    <HeadingMappedToList>
+      <HeadingMappedTo>
+        <DescriptorReferredTo>
+          <DescriptorUI>D000002</DescriptorUI>
+          <DescriptorName><String>Temefos</String></DescriptorName>
+        </DescriptorReferredTo>
+        <QualifierReferredTo>
+          <QualifierUI>Q000008</QualifierUI>
+          <QualifierName><String>administration &amp; dosage</String></QualifierName>
+        </QualifierReferredTo>
+      </HeadingMappedTo>
+    </HeadingMappedToList>
+    <HeadingMappedToList>
+      <HeadingMappedTo>
+        <DescriptorReferredTo>
+          <DescriptorUI>D000002</DescriptorUI>
+          <DescriptorName><String>Temefos</String></DescriptorName>
+        </DescriptorReferredTo>
+        <QualifierReferredTo>
+          <QualifierUI>Q000008</QualifierUI>
+          <QualifierName><String>administration &amp; dosage</String></QualifierName>
+        </QualifierReferredTo>
+      </HeadingMappedTo>
+    </HeadingMappedToList>
+  </SupplementalRecord>
+  <SupplementalRecord SCRClass="2">
+    <SupplementalRecordUI>C000003</SupplementalRecordUI>
+    <SupplementalRecordName><String>Synthetic SCR Three</String></SupplementalRecordName>
+    <HeadingMappedToList>
+      <HeadingMappedTo>
+        <DescriptorReferredTo>
+          <DescriptorUI>D000099</DescriptorUI>
+          <DescriptorName><String>Unloaded Descriptor</String></DescriptorName>
+        </DescriptorReferredTo>
+      </HeadingMappedTo>
+      <HeadingMappedTo>
+        <DescriptorReferredTo>
+          <DescriptorUI>D000001</DescriptorUI>
+          <DescriptorName><String>Calcimycin Mismatch</String></DescriptorName>
+        </DescriptorReferredTo>
+      </HeadingMappedTo>
+      <HeadingMappedTo>
+        <DescriptorReferredTo>
+          <DescriptorUI>D000001</DescriptorUI>
+          <DescriptorName><String>Calcimycin</String></DescriptorName>
+        </DescriptorReferredTo>
+        <QualifierReferredTo>
+          <QualifierUI>Q000008</QualifierUI>
+          <QualifierName><String>wrong qualifier name</String></QualifierName>
+        </QualifierReferredTo>
+      </HeadingMappedTo>
+    </HeadingMappedToList>
+  </SupplementalRecord>
+</SupplementalRecordSet>

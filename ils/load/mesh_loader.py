@@ -9,9 +9,14 @@ qualifier-enrichment slice) the qualifier authority qual{release}.xml
 into ^entity("mesh", <QualifierUI>) = preferred term and the
 descriptor-qualifier adjacency from the desc file's
 AllowableQualifiersList into
-^entity("mesh", <dui>, "qual", <qui>) = <authority name>, and (queue
+^entity("mesh", <dui>, "qual", <qui>) = <authority name>, (queue
 item 7, tree-number slice) the descriptor record's TreeNumberList into
-^entity("mesh", <dui>, "tree", <tree number>) = <tree number>.
+^entity("mesh", <dui>, "tree", <tree number>) = <tree number>, and
+(queue item 14, SCR slice) the supplementary concept records
+supp{release}.gz into ^entity("mesh", <SCRUI>) = preferred name with
+the record's HeadingMappedTo evidence as
+^entity("mesh", <cui>, "mapped_to", <n>) = <dui> (or <dui>~<qui> when
+the mapping carries a QualifierReferredTo).
 
 Tree-number design (queue item 7; the thesaurus HIERARCHY, the
 Swanson/LBD pilot's traversal layer):
@@ -33,6 +38,69 @@ Swanson/LBD pilot's traversal layer):
     cross-record fact: counted + WARNed, kept (the name_mismatch
     precedent). A descriptor with no TreeNumberList is legitimate
     empty (same class as a missing AllowableQualifiersList).
+
+SCR design (queue item 14; the chemicals authority, the LBD pilot's
+chemical/drug intermediate layer):
+  * SCRs are the SAME node class as descriptors and qualifiers, in
+    the SAME family: ^entity("mesh", C...) = preferred name; the
+    D/Q/C prefix disjointness makes the shared family safe by
+    construction (the recorded item-13 rationale). The daemon's
+    per-id truth walk projects EVERY mesh-family node id into
+    mesh_desc as (id, version, value), so mesh_desc DELIBERATELY
+    grows from 31,186 to ~271k rows (D + Q + C: the MeSH
+    authority-node space; every consumer is keyed by DUI and CUIs
+    are prefix-disjoint, the browse route answers an SCR name for a
+    CUI look-up at no extra cost; memtx impact ~20MB against an
+    18GiB quota). No trigger, daemon, schema or rebuild change: the
+    depth-2 node write and the depth-4 mapped_to leaf write are both
+    exactly the proven adjacency/tree classes (540k change records
+    of the 633,885-adjacency drain class, minutes).
+  * Each record's HeadingMappedTo evidence lands as a depth-4 leaf:
+    value = <dui>, or <dui>~<qui> when the mapping carries a
+    QualifierReferredTo (the tilde join convention, the issn
+    form-conflict precedent). The leaf subscript n is the
+    FIRST-OCCURRENCE index over the record's DISTINCT (dui, qui)
+    pairs: a duplicated pair within a record is counted + WARNed and
+    kept ONCE - deliberately NOT the tree-number abort, because
+    mappings are cross-reference evidence, not structural identity
+    (the 022-$l / 6XX-no-$a / eof lessons: trusted-source gates get
+    disproven by the real corpus; the census prints what it finds).
+  * A record with no HeadingMappedToList yields () mappings -
+    counted + WARNed, never an abort (the DTD requires the list, but
+    a hard gate would bet the whole load on NLM's DTD discipline).
+  * Cross-checks counted + WARNed, never dropped (the dangling-probe
+    analog): mapped DUIs not loaded in THIS run (spurious under
+    --max, the flag is printed), mapping DescriptorName disagreeing
+    with the loaded descriptor term (per distinct DUI), mapping
+    QualifierName disagreeing with the loaded qualifier term (per
+    distinct QUI). SCR census: C+6 vs C+9 UI mix, non-ascii names
+    count (never an abort), records-with-no-mapping count.
+  * SKIPPED BY DESIGN (recorded residue): SCRClass (the 1-6
+    attribute), Note, Frequency, DateIntroduced,
+    PreviousIndexingList, IndexingInformationList, SourceList, and
+    the ConceptList entry terms (a future reverse-map slice if
+    matching ever wants them). PharmacologicalActionList is the one
+    skip with pilot value (mechanism B-terms): pa{release}.xml is a
+    standalone file at the same nlmpubs directory, a natural next
+    slice. The SCR<->RxNorm crosswalk the pilot plan names
+    (SCR<->RR mapped_from) is NOT in the supp XML (no RxNorm elements
+    exist in the DTD) - it lands with the RxNorm slice.
+  * Verified against the real supp authority shape (Dec 4 2026):
+    supp{release}.gz AND supp{release}.xml BOTH exist at
+    MESH_FILES/xmlmesh (unlike qual, which has NO .gz variant; the
+    .gz form is downloaded, mirroring desc), and the element shape is
+    grounded from NLM's published DTD
+    nlmsupplementalrecordset_20270101.dtd (fetched Dec 4 2026; its
+    revision notes read "20260101 to 20270101 No changes", so the
+    2026 file carries the same shape):
+    SupplementalRecordSet/SupplementalRecord{SCRClass attr,
+    SupplementalRecordUI, SupplementalRecordName/String,
+    HeadingMappedToList+/HeadingMappedTo{DescriptorReferredTo{
+    DescriptorUI, DescriptorName/String}, QualifierReferredTo?{
+    QualifierUI, QualifierName/String}}}. The parse test fixture is
+    DTD-DERIVED SYNTHETIC (the sandbox cannot reach the ~100MB
+    authority); the real-byte gate is the live run, whose census
+    lines verify against the recorded expectations.
 
 Design contracts honored (recorded decisions, not re-derived here):
   * MeSH thesaurus is the graph FOUNDATION layer; NLM's authority is
@@ -107,6 +175,8 @@ DEFAULT_RELEASE = "2026"
 URL_TEMPLATE = "https://nlmpubs.nlm.nih.gov/projects/mesh/MESH_FILES/xmlmesh/desc{release}.gz"
 QUAL_URL_TEMPLATE = ("https://nlmpubs.nlm.nih.gov/projects/mesh/MESH_FILES/"
                     "xmlmesh/qual{release}.xml")
+SUPP_URL_TEMPLATE = ("https://nlmpubs.nlm.nih.gov/projects/mesh/MESH_FILES/"
+                    "xmlmesh/supp{release}.gz")
 GBLDIR = os.environ.get("ILS_GBLDIR", "/var/lib/yottadb/ols/ils.gld")
 DATA_DIR = os.environ.get("ILS_DATA_DIR", "/var/lib/ils/data/mesh")
 ENTITY_GLOBAL = "^entity"
@@ -114,6 +184,10 @@ ENTITY_FAMILY = "mesh"
 LOAD_GLOBAL = "^load"
 DUI_RE = re.compile(r"^D\d{6,9}$")
 QUI_RE = re.compile(r"^Q\d{6,9}$")
+# SCR UIs mirror the descriptor/qualifier pools: C + 6 digits classic,
+# C + 9 for newer records (same pool-exhaustion pattern as D and Q;
+# the census prints the live mix instead of assuming it).
+CUI_RE = re.compile(r"^C\d{6,9}$")
 # Tree-number shape gate (character safety, case-tolerant: see the
 # module docstring's census contract). Malformed = trusted-source
 # abort, same class as the DUI/QUI gates.
@@ -278,6 +352,88 @@ def _needs_write(cur, label):
     return cur != label.encode("utf-8")
 
 
+def _open_text(path):
+    """Open a MeSH XML file as a utf-8 text stream, sniffing the magic.
+
+    supp ships BOTH a .gz and a plain form at nlmpubs (verified Dec 4
+    2026), so a hand-placed --supp-file may be either; desc stays
+    gzip-only and qual plain-only (their own open calls are unchanged).
+    """
+    with open(path, "rb") as f:
+        head = f.read(2)
+    if head == b"\x1f\x8b":
+        return gzip.open(path, "rt", encoding="utf-8")
+    return open(path, "rt", encoding="utf-8")
+
+
+def iter_supplementals(stream):
+    """Stream (SCRUI, preferred name, mappings) from supp{release}.xml.
+
+    mappings is a tuple of (dui, dui_name, qui, qui_name) in FILE
+    order, flattened across the record's HeadingMappedToList blocks
+    (the DTD allows one or more blocks, each with one or more
+    HeadingMappedTo); qui and qui_name are "" when the mapping carries
+    no QualifierReferredTo. Gates mirror the descriptor/qualifier
+    gates (C\\d{6,9} on the SCR UI, D\\d{6,9} on every mapped DUI,
+    Q\\d{6,9} on every mapped QUI, empty text aborts): a
+    QualifierReferredTo that is PRESENT with an empty UI aborts too
+    (an empty element is not the same as an absent one - fail loud,
+    never silently treated as "no qualifier"). A duplicated (dui, qui)
+    pair within a record is yielded AS-IS: dedupe is main()'s job
+    (counted + WARNed there, kept once - deliberately not the
+    tree-number abort; see the module docstring). Same streaming
+    contract as iter_descriptors: the supp file decompresses larger
+    than desc, and elem.clear() after every record is load-bearing.
+    """
+    for _event, elem in ET.iterparse(stream, events=("end",)):
+        if elem.tag != "SupplementalRecord":
+            continue
+        try:
+            cui = elem.findtext("SupplementalRecordUI") or ""
+            label = elem.findtext("SupplementalRecordName/String") or ""
+            mappings = []
+            for mt in elem.findall("HeadingMappedToList/HeadingMappedTo"):
+                dui = mt.findtext("DescriptorReferredTo/DescriptorUI") or ""
+                dname = (
+                    mt.findtext("DescriptorReferredTo/DescriptorName/String")
+                    or "")
+                qref = mt.find("QualifierReferredTo")
+                if qref is None:
+                    qui = qname = ""
+                else:
+                    qui = qref.findtext("QualifierUI") or ""
+                    qname = qref.findtext("QualifierName/String") or ""
+                    if not QUI_RE.match(qui):
+                        raise ValueError(
+                            "malformed mapped QualifierUI %r on %r "
+                            "(trusted source, aborting)" % (qui, cui))
+                    if not qname:
+                        raise ValueError(
+                            "empty mapped qualifier name for %r/%r "
+                            "(trusted source, aborting)" % (cui, qui))
+                mappings.append((dui, dname, qui, qname))
+        finally:
+            elem.clear()
+        if not CUI_RE.match(cui):
+            raise ValueError(
+                "malformed SupplementalRecordUI %r (trusted source, aborting)"
+                % cui)
+        if not label:
+            raise ValueError(
+                "empty supplemental name for %r (trusted source, aborting)"
+                % cui)
+        for dui, dname, qui, qname in mappings:
+            if not DUI_RE.match(dui):
+                raise ValueError(
+                    "malformed mapped DescriptorUI %r on %r "
+                    "(trusted source, aborting)" % (dui, cui))
+            if not dname:
+                raise ValueError(
+                    "empty mapped descriptor name for %r/%r "
+                    "(trusted source, aborting)" % (cui, dui))
+        yield cui, label, tuple(mappings)
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description="MeSH foundation load (first data load)")
     ap.add_argument("--release", default=DEFAULT_RELEASE)
@@ -285,8 +441,12 @@ def main(argv=None):
     ap.add_argument("--qual-file", default=None,
                     help="parse this qualifier XML instead of downloading "
                     "(the desc download stays; --data-dir reuse applies)")
+    ap.add_argument("--supp-file", default=None,
+                    help="parse this supplemental XML (plain or gzip) "
+                    "instead of downloading; the file must exist")
     ap.add_argument("--max", type=int, default=0,
-                    help="load only the first N descriptors (smoke run); 0 = all")
+                    help="load only the first N descriptors and SCRs "
+                    "(smoke run); 0 = all")
     args = ap.parse_args(argv)
 
     url = URL_TEMPLATE.format(release=args.release)
@@ -294,9 +454,18 @@ def main(argv=None):
     qurl = QUAL_URL_TEMPLATE.format(release=args.release)
     qdest = args.qual_file or os.path.join(
         args.data_dir, "qual%s.xml" % args.release)
+    surl = SUPP_URL_TEMPLATE.format(release=args.release)
+    if args.supp_file:
+        sdest = args.supp_file
+        if not os.path.exists(sdest):
+            raise SystemExit("--supp-file not found: %s" % sdest)
+    else:
+        sdest = os.path.join(args.data_dir, "supp%s.gz" % args.release)
     yottadb = ensure_ydb_env()
     download(url, dest)
     download(qurl, qdest, expect_gzip=False)
+    if not args.supp_file:
+        download(surl, sdest)
 
     # Qualifier authority first: the nodes the adjacency evidence refers
     # to, so the post-load cross-check can name missing QUIs honestly.
@@ -318,6 +487,7 @@ def main(argv=None):
     seen = written = unchanged = 0
     adjpairs = adjwritten = adjunchanged = name_mismatch = 0
     duis = set()
+    desc_terms = {}
     adj_names = {}
     nonascii = 0
     nonascii_example = ""
@@ -334,6 +504,7 @@ def main(argv=None):
             if dui in duis:
                 raise ValueError("duplicate DescriptorUI %r (trusted source, aborting)" % dui)
             duis.add(dui)
+            desc_terms[dui] = label
             if any(ord(c) > 127 for c in label):
                 nonascii += 1
                 nonascii_example = nonascii_example or label
@@ -383,6 +554,91 @@ def main(argv=None):
     rate = seen / elapsed if elapsed > 0 else 0.0
     flag = "partial" if (args.max and seen >= args.max) else "full"
 
+    # --- Supplemental records (SCRs, queue item 14) ---
+    # Runs AFTER the descriptor pass so the cross-checks can name
+    # unloaded DUIs honestly (under --max the warning is spurious by
+    # construction; the flag is printed on every line that carries it).
+    sseen = swritten = sunchanged = 0
+    sleaf_written = sleaf_unchanged = s_dupes = 0
+    s_ui6 = s_ui9 = s_nonascii = s_no_mapping = 0
+    s_nonascii_example = ""
+    s_mapped_duis = set()
+    s_dnames = {}
+    s_qnames = {}
+    scuis = set()
+    st0 = time.perf_counter()
+    with _open_text(sdest) as stream:
+        for cui, label, mappings in iter_supplementals(stream):
+            sseen += 1
+            if cui in scuis:
+                raise ValueError(
+                    "duplicate SupplementalRecordUI %r (trusted source, aborting)"
+                    % cui)
+            scuis.add(cui)
+            if len(cui) == 7:
+                s_ui6 += 1
+            else:
+                s_ui9 += 1
+            if any(ord(c) > 127 for c in label):
+                s_nonascii += 1
+                s_nonascii_example = s_nonascii_example or label
+            if _needs_write(yottadb.get(ENTITY_GLOBAL, (ENTITY_FAMILY, cui)), label):
+                yottadb.set(ENTITY_GLOBAL, (ENTITY_FAMILY, cui), label)
+                swritten += 1
+            else:
+                sunchanged += 1
+            if not mappings:
+                # counted + WARNed, never an abort (the DTD requires
+                # the list; a hard gate would bet the load on NLM's
+                # DTD discipline - the census prints it if it fires)
+                s_no_mapping += 1
+            pairs = []
+            seen_pairs = set()
+            for dui, dname, qui, qname in mappings:
+                s_mapped_duis.add(dui)
+                # names census per distinct DUI/QUI as SETS: a setdefault
+                # keyed on the first sighting would MASK a later record's
+                # divergent name (order-dependent, caught in rehearsal),
+                # and the cross-check counts per distinct DUI/QUI with
+                # "ANY name disagrees" so the same fact is never
+                # counted 20x
+                s_dnames.setdefault(dui, set()).add(dname)
+                if qui:
+                    s_qnames.setdefault(qui, set()).add(qname)
+                if (dui, qui) in seen_pairs:
+                    # the same (dui, qui) pair twice in one record: NLM
+                    # cross-reference fact, counted + kept once - NOT
+                    # the tree-number abort (mappings are cross-
+                    # reference evidence, not structural identity)
+                    s_dupes += 1
+                    continue
+                seen_pairs.add((dui, qui))
+                pairs.append((dui, qui))
+            for n, (dui, qui) in enumerate(pairs, 1):
+                value = dui if not qui else "%s~%s" % (dui, qui)
+                if _needs_write(
+                        yottadb.get(ENTITY_GLOBAL,
+                                    (ENTITY_FAMILY, cui, "mapped_to", str(n))),
+                        value):
+                    yottadb.set(ENTITY_GLOBAL,
+                                (ENTITY_FAMILY, cui, "mapped_to", str(n)), value)
+                    sleaf_written += 1
+                else:
+                    sleaf_unchanged += 1
+            if args.max and sseen >= args.max:
+                break
+    selapsed = time.perf_counter() - st0
+    s_rate = sseen / selapsed if selapsed > 0 else 0.0
+    s_missing = sorted(s_mapped_duis - duis)
+    s_name_mismatch = 0
+    for dui, names in s_dnames.items():
+        if dui in desc_terms and any(n != desc_terms[dui] for n in names):
+            s_name_mismatch += 1
+    s_qual_mismatch = 0
+    for qui, names in s_qnames.items():
+        if qui in qual_terms and any(n != qual_terms[qui] for n in names):
+            s_qual_mismatch += 1
+
     # NLM internal-consistency cross-checks: counted + WARNed, never
     # dropped (the dangling-probe analog; facts about the authority).
     # Both checks are per distinct QUI (the name is a property of the
@@ -396,6 +652,7 @@ def main(argv=None):
     yottadb.set(LOAD_GLOBAL, ("mesh", "release"), args.release)
     yottadb.set(LOAD_GLOBAL, ("mesh", "source"), url)
     yottadb.set(LOAD_GLOBAL, ("mesh", "qual_source"), qurl)
+    yottadb.set(LOAD_GLOBAL, ("mesh", "supp_source"), surl)
     yottadb.set(LOAD_GLOBAL, ("mesh", "asof"), ts)
     yottadb.set(LOAD_GLOBAL, ("mesh", "runs", ts),
                 "%s,%d,%d,%d,%.0f/s,%s" % (args.release, seen, written, unchanged, rate, flag))
@@ -408,6 +665,10 @@ def main(argv=None):
                     args.release, treewritten + treeunchanged, treewritten,
                     treeunchanged, tree_dupe_pairs, tree_noncanon,
                     no_tree_descriptors, flag))
+    yottadb.set(LOAD_GLOBAL, ("mesh", "scrs", ts),
+                "%s,%d,%d,%d,%d,%d,%d,%s" % (
+                    args.release, sseen, swritten, sunchanged,
+                    sleaf_written, sleaf_unchanged, s_dupes, flag))
 
     print("MeSH load release=%s source=%s" % (args.release, url))
     print("  descriptors: seen=%d written=%d unchanged=%d (%s)" % (seen, written, unchanged, flag))
@@ -424,6 +685,28 @@ def main(argv=None):
         tree_noncanon,
         " e.g. %r" % tree_noncanon_example if tree_noncanon_example
         else " (0: every number matches the classic letter+digits shape)"))
+    print("  supplemental records: seen=%d written=%d unchanged=%d (%s)"
+          % (sseen, swritten, sunchanged, flag))
+    print("  mapped-to: pairs=%d written=%d unchanged=%d dupes=%d"
+          % (sleaf_written + sleaf_unchanged, sleaf_written, sleaf_unchanged,
+             s_dupes))
+    print("  scr census: c6=%d c9=%d no-mapping=%d nonascii=%d%s"
+          % (s_ui6, s_ui9, s_no_mapping, s_nonascii,
+             " e.g. %r" % s_nonascii_example if s_nonascii_example
+             else ""))
+    if s_missing:
+        print("  WARNING: %d mapped-to DUIs name descriptors not loaded "
+              "this run %s (kept as mapped_to evidence; NLM cross-file "
+              "fact; spurious under --max)"
+              % (len(s_missing), s_missing[:5]))
+    if s_name_mismatch:
+        print("  WARNING: %d mapped-to descriptor names disagree with the "
+              "loaded descriptor term (kept as written; NLM cross-record "
+              "fact)" % s_name_mismatch)
+    if s_qual_mismatch:
+        print("  WARNING: %d mapped-to qualifier names disagree with the "
+              "loaded qualifier term (kept as written; NLM cross-record "
+              "fact)" % s_qual_mismatch)
     if missing:
         print("  WARNING: %d adjacency QUIs name qualifiers never loaded %s "
               "(kept as adjacency evidence; NLM cross-file fact)"
@@ -438,6 +721,7 @@ def main(argv=None):
     print("  non-ascii preferred terms: %d%s" % (nonascii,
           " e.g. %r" % nonascii_example if nonascii_example else " (expected 0: verified against desc2026)"))
     print("  rate: %.0f/s over %.1fs -> %s" % (rate, elapsed, dest))
+    print("  scr rate: %.0f/s over %.1fs -> %s" % (s_rate, selapsed, sdest))
     return 0
 
 
