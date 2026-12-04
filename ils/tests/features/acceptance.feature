@@ -46,6 +46,12 @@ Feature: Phase 2 acceptance criteria
     When the tree is browsed at that tree number
     Then the descriptor is in the subtree answer at that version
 
+  Scenario: Contested raw form lists both claimants on the redirect path
+    Given a raw ISSN form carries explicit form-conflict evidence
+    When the serial is fetched by that raw form
+    Then every claimant of the form is listed in the answer
+    And the served serial is among the listed claimants
+
   # Engine layer (Gherkin promotion, Dec 1 2026): the same properties
   # verified directly against the live globals through the conftest
   # engine fixtures (ydb/tnt/mumps). These go green as their slices land

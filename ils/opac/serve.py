@@ -67,7 +67,13 @@ HEAD, deliberately, so the contract stays one verb):
       keys), a "conflict" array lists EVERY distinct-title claimant
       cid-sorted - the serial IS found, the array is the honest
       disambiguation, so no claimant is silently hidden behind the
-      last-writer title.
+      last-writer title. Queue item 6: when the form was fetched via a
+      REDIRECT that explicit form-conflict evidence marks contested
+      (the issn_form_conflict projection, anomaly-class raw forms
+      written by ils/tools/issn_form_conflict_apply.py), a
+      "form_conflict" array lists every claimant of the FORM with its
+      own serial target, cid-sorted, the served claimant included;
+      direct hits never carry it (the collision is the form's).
 
   GET /staff/space/<name>/count
       401 missing/unknown Bearer token; 403 known token of a non-staff
@@ -120,7 +126,7 @@ DEFAULT_INDEXED = frozenset({"medline_indexed", "catalog_indexed"})
 KNOWN_SPACES = frozenset({
     "mesh_desc", "citation", "mesh_edge",
     "serial", "succession", "issn_redirect", "issn_conflict",
-    "mesh_tree",
+    "mesh_tree", "issn_form_conflict",
 })
 MESH_DESC_SPACE = "mesh_desc"
 MESH_EDGE_SPACE = "mesh_edge"
@@ -138,6 +144,7 @@ SERIAL_SPACE = "serial"
 SUCCESSION_SPACE = "succession"
 ISSN_REDIRECT_SPACE = "issn_redirect"
 ISSN_CONFLICT_SPACE = "issn_conflict"
+ISSN_FORM_CONFLICT_SPACE = "issn_form_conflict"
 STAFF_CLASS = "staff"
 
 BIND = os.environ.get("OPAC_BIND", "127.0.0.1")
@@ -379,6 +386,7 @@ def serial(db, form):
     """GET /opac/serial/<form>: direct hit, else ISSN redirect, else 404."""
     rows = _rows(db.select(SERIAL_SPACE, (form,)))
     key = form
+    fconf = None
     if not rows:
         red = _rows(db.select(ISSN_REDIRECT_SPACE, (form,)))
         if not red:
@@ -389,6 +397,10 @@ def serial(db, form):
             # Projection inconsistency (redirect target has no serial
             # tuple): 404 honest, never a half-serial.
             return 404, {"error": "serial not found"}
+        # Queue item 6: form-conflict evidence rides the FETCHED FORM,
+        # not the canonical key (the collision IS the form's), so it
+        # surfaces only on this redirect path.
+        fconf = _rows(db.select(ISSN_FORM_CONFLICT_SPACE, (form,)))
     title = rows[0][1]
     sucs = _rows(db.select(SUCCESSION_SPACE, (key,)))
     sucs = [s for s in sucs if s[3] != "unresolved"]  # hidden from patrons
@@ -412,6 +424,21 @@ def serial(db, form):
         # the canonical key, not the fetched form.
         body["conflict"] = [
             {"cid": r[1], "title": r[2]} for r in sorted(con)
+        ]
+    if fconf:
+        # Queue item 6: explicit form-conflict evidence (rebuild-backed
+        # from ^entity("issn", form, "conflict", cid), written by
+        # ils/tools/issn_form_conflict_apply.py): the fetched form was
+        # claimed by records with different serial keys, so every
+        # anomaly-class claimant is listed with its own serial target -
+        # the redirect path serves one serial and this array is the
+        # honest list of the others (including the served one, so the
+        # patron can see who else answers the form). Redirect path
+        # ONLY: a direct hit fetches the serial by its own key and no
+        # form collision is in play.
+        body["form_conflict"] = [
+            {"cid": r[1], "title": r[2], "target": r[3]}
+            for r in sorted(fconf)
         ]
     return 200, body
 

@@ -1013,3 +1013,59 @@ def descriptor_in_subtree_answer(engine_ctx):
                 f"row {r_!r} is outside the subtree "
                 f"{engine_ctx['tree_tnum']!r}"
             )
+
+
+# --- Scenario: contested raw form lists both claimants on the redirect ---
+#
+# Queue item 6, the conflict-scenario pattern: the Given walks the LIVE
+# globals for the first raw form carrying form-conflict evidence in the
+# NEW "issn" evidence family (skip, never fail, until the apply tool has
+# run), the When fetches BY THE FORM (the redirect path - the collision
+# is the form's, so a direct-key fetch would never see it), the Then
+# asserts the answer lists every claimant with the served serial among
+# them.
+
+@given("a raw ISSN form carries explicit form-conflict evidence")
+def raw_form_carries_form_conflict(engine_ctx, ydb):
+    for form in _walk(ydb, "^entity", ("issn",)):
+        if ydb.data("^entity", ("issn", form, "conflict")):
+            engine_ctx["form_conflict_form"] = form
+            return
+    pytest.skip("no form-conflict evidence in globals "
+                "(ils/tools/issn_form_conflict_apply.py not run yet)")
+
+
+@when("the serial is fetched by that raw form")
+def serial_fetched_by_form(engine_ctx):
+    if "form_conflict_form" not in engine_ctx:
+        pytest.skip("no form selected in the given step")
+    with _client_or_skip() as client:
+        r = _route_or_skip(
+            client, "/opac/serial/" + engine_ctx["form_conflict_form"])
+        assert r.status_code == 200, r.text
+        engine_ctx["form_conflict_body"] = r.json()
+
+
+@then("every claimant of the form is listed in the answer")
+def every_form_claimant_listed(engine_ctx):
+    body = engine_ctx["form_conflict_body"]
+    fconf = body.get("form_conflict", [])
+    assert len(fconf) >= 2, (
+        f"a contested form must list at least two claimants, got "
+        f"{len(fconf)}"
+    )
+    targets = {c["target"] for c in fconf}
+    assert len(targets) == len(fconf), (
+        "the anomaly class means distinct serial targets, one per "
+        "claimant"
+    )
+
+
+@then("the served serial is among the listed claimants")
+def served_serial_among_claimants(engine_ctx):
+    body = engine_ctx["form_conflict_body"]
+    targets = {c["target"] for c in body.get("form_conflict", [])}
+    assert body["key"] in targets, (
+        f"served key {body['key']!r} is not among the listed claimants "
+        f"{sorted(targets)!r} - the array must explain the answer"
+    )

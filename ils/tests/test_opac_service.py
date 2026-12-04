@@ -13,7 +13,11 @@ seqs, unresolved succession edges leaking to patrons, and a missing 403
 on a known-but-not-staff token. Queue item 7 adds: a naive-prefix
 subtree that leaks the C10.1145 sibling, a version-blind tree fetch,
 a pagination break past the first 1000-row page, and a silent ignore
-of a malformed tree number.
+of a malformed tree number. Queue item 6 adds: a form-conflict array
+that leaks onto the direct-hit path (the collision is the form's, the
+key's answer stays clean), a form-collision array dropped from the
+redirect path, and a clean redirect silently growing a form_conflict
+key.
 """
 import collections.abc
 import http.client
@@ -154,6 +158,10 @@ def _stub_data():
             # Raw form onto the CONFLICTED key: the conflict must ride
             # the redirect path too, not just a direct hit.
             ("0003-0003", "8765-4321"),
+            # Queue item 6: a raw form claimed by records with
+            # DIFFERENT serial keys - the redirect serves one and the
+            # form_conflict array lists every claimant.
+            ("0004-0004", "1234-5678"),
         ],
         "succession": [
             # Numeric order after hiding: 1 (Other), 2 (Third), 10 (Late).
@@ -170,6 +178,17 @@ def _stub_data():
         "issn_conflict": [
             ("8765-4321", "9900002", "Psychological Review"),
             ("8765-4321", "9900001", "Journal of Comparative Psychology"),
+        ],
+        # Queue item 6: explicit form-conflict evidence for the
+        # CONTESTED raw form 0004-0004 (anomaly class: two records
+        # with different serial keys claimed it; the loader served
+        # 1234-5678 last). One tuple per claimant with its own
+        # serial target; the served claimant is IN the array. Rows
+        # are deliberately NOT cid-sorted (the item-14 stub
+        # convention): the route must sort, never echo store order.
+        "issn_form_conflict": [
+            ("0004-0004", "9900010", "Journal of Tests", "1234-5678"),
+            ("0004-0004", "9900009", "Contested Other Serial", "9999-0001"),
         ],
         # MeSH hierarchy projection (queue item 7). The boundary bite
         # lives here: C10.1145 is a SIBLING of C10.114 (the dot
@@ -372,6 +391,58 @@ def test_staff_space_issn_conflict_count(base_url):
     status, obj, _ = _jget(base_url, "/staff/space/issn_conflict/count",
                           auth="Bearer stafftok")
     assert (status, obj) == (200, {"space": "issn_conflict", "count": 2})
+
+
+def test_form_conflict_surfaces_claimants_on_redirect(base_url):
+    """Queue item 6: a contested raw form fetched BY THE FORM lists
+    every claimant cid-sorted with its own serial target - the served
+    serial is one of them, so the others stop being silently hidden
+    behind the last-writer redirect."""
+    status, obj, _ = _jget(base_url, "/opac/serial/0004-0004")
+    assert status == 200
+    assert obj["key"] == "1234-5678"  # the redirect target, served
+    assert obj["title"] == "Journal of Tests"
+    fconf = obj["form_conflict"]
+    assert [c["cid"] for c in fconf] == ["9900009", "9900010"]
+    assert fconf == [
+        {"cid": "9900009", "title": "Contested Other Serial",
+         "target": "9999-0001"},
+        {"cid": "9900010", "title": "Journal of Tests",
+         "target": "1234-5678"},
+    ]
+    # the served claimant is among the listed claimants
+    assert any(c["target"] == obj["key"] for c in fconf)
+
+
+def test_form_conflict_absent_on_direct_hit(base_url):
+    """The form collision rides the FETCHED FORM, never the canonical
+    key: a direct hit on the served serial keeps the exact patron
+    shape (no form_conflict key grown onto it)."""
+    status, obj, _ = _jget(base_url, "/opac/serial/1234-5678")
+    assert status == 200
+    assert obj["key"] == "1234-5678"
+    assert "form_conflict" not in obj
+
+
+def test_clean_redirect_keeps_exact_shape(base_url):
+    """An uncontested redirect keeps the EXACT response shape patrons
+    see today: no form_conflict key, no conflict key (the old
+    test_serial_issn_redirect shape plus the negative asserts)."""
+    status, obj, _ = _jget(base_url, "/opac/serial/0001-0001")
+    assert status == 200
+    assert obj["key"] == "1234-5678"
+    assert obj["title"] == "Journal of Tests"
+    assert "form_conflict" not in obj
+    assert "conflict" not in obj
+
+
+def test_staff_space_issn_form_conflict_count(base_url):
+    """The new space joins the staff-count allowlist (KNOWN_SPACES)."""
+    status, obj, _ = _jget(
+        base_url, "/staff/space/issn_form_conflict/count",
+        auth="Bearer stafftok")
+    assert (status, obj) == (200, {"space": "issn_form_conflict",
+                                   "count": 2})
 
 
 def test_staff_auth_ladder(base_url):

@@ -21,14 +21,17 @@ schema hook:
   succession    (pred_key, seq, tag, to_key, title)  PK pred_key+seq
   issn_redirect (source, target)                 PK source
   issn_conflict (key, cid, title)                PK key+cid
+  issn_form_conflict (source, cid, title, target)  PK source+cid
   mesh_tree     (tree_no, dui, version, term)    PK tree_no+dui+version
 
 serial is daemon-projected (the ilszce trigger defs already log
-serial writes); succession, issn_redirect and issn_conflict are
-rebuild-backed ONLY (no trigger defs on ^suc/^issn, and the conflict
-evidence sits at a depth-4 ^entity subscript beyond the ilszce defs -
-re-run this script after any MARC load or conflict-apply run, per the
-runbook). mesh_tree (queue item 7) is rebuild-backed for the SAME
+serial writes); succession, issn_redirect, issn_conflict and
+issn_form_conflict are rebuild-backed ONLY (no trigger defs on
+^suc/^issn, and both conflict evidence classes sit at a depth-4
+^entity subscript beyond the ilszce defs - the item-6 form evidence
+in its own "issn" family, written by
+ils/tools/issn_form_conflict_apply.py - re-run this script after any
+MARC load or conflict-apply run, per the runbook). mesh_tree (queue item 7) is rebuild-backed for the SAME
 class of reason: the tree evidence sits at ^entity("mesh", dui,
 "tree", tnum), a depth-4 leaf beyond the daemon's value-only mesh
 contract (the adjacency/conflict evidence class), so it converges via
@@ -105,6 +108,8 @@ SUC_SPACE = "succession"
 ISSN_GLOBAL = "^issn"
 ISSN_SPACE = "issn_redirect"
 ISSN_CONFLICT_SPACE = "issn_conflict"
+FORM_CONFLICT_SPACE = "issn_form_conflict"
+ISSN_ENTITY_FAMILY = "issn"
 MESH_FAMILY = "mesh"
 MESH_TREE_SPACE = "mesh_tree"
 LOAD_GLOBAL = "^load"
@@ -366,6 +371,51 @@ def rebuild_issn_conflicts(flush):
     return scanned
 
 
+def rebuild_issn_form_conflicts(flush):
+    """One issn_form_conflict tuple per ^entity("issn", form,
+    "conflict", cid) leaf: (form, cid, title, target). The evidence is
+    written by ils/tools/issn_form_conflict_apply.py (anomaly-class
+    contested raw forms only, the item-6 twin of the item-14 apply);
+    the "issn" family is a dedicated evidence family, deliberately not
+    ^issn itself and not "serial". The node value is
+    "title~target"; the unpack is rpartition so a tilde inside a title
+    can never corrupt the target (a value with no tilde is title-only,
+    target ""). The data() probe keeps the walk cheap on forms with no
+    conflict subtree (the issn_conflict pattern)."""
+    scanned = 0
+    cur = ""
+    while True:
+        try:
+            cur = yottadb.subscript_next(
+                ENTITY_GLOBAL, (ISSN_ENTITY_FAMILY, cur))
+        except yottadb.YDBNodeEnd:
+            break
+        form = cur.decode("utf-8")
+        if yottadb.data(
+                ENTITY_GLOBAL,
+                (ISSN_ENTITY_FAMILY, form, "conflict")) == 0:
+            continue
+        cid = ""
+        while True:
+            try:
+                cid = yottadb.subscript_next(
+                    ENTITY_GLOBAL,
+                    (ISSN_ENTITY_FAMILY, form, "conflict", cid))
+            except yottadb.YDBNodeEnd:
+                break
+            c = cid.decode("utf-8")
+            v = yottadb.get(
+                ENTITY_GLOBAL, (ISSN_ENTITY_FAMILY, form, "conflict", c))
+            packed = v.decode("utf-8") if v is not None else ""
+            title, sep, target = packed.rpartition("~")
+            if not sep:
+                title, target = packed, ""
+            flush.add((form, c, title, target))
+            scanned += 1
+    flush.flush()
+    return scanned
+
+
 def rebuild_mesh_trees(flush, version):
     """One mesh_tree tuple per ^entity("mesh", id, "tree", tnum) leaf:
     (tnum, id, version, term). Walks every id in the mesh family (DUIs
@@ -466,6 +516,9 @@ def main() -> int:
         redirects = rebuild_issn_redirects(_Flush(tnt, ISSN_SPACE))
         tnt.eval("box.space.%s:truncate()" % ISSN_CONFLICT_SPACE)
         conflicts = rebuild_issn_conflicts(_Flush(tnt, ISSN_CONFLICT_SPACE))
+        tnt.eval("box.space.%s:truncate()" % FORM_CONFLICT_SPACE)
+        form_conflicts = rebuild_issn_form_conflicts(
+            _Flush(tnt, FORM_CONFLICT_SPACE))
         tnt.eval("box.space.%s:truncate()" % MESH_TREE_SPACE)
         trees = rebuild_mesh_trees(_Flush(tnt, MESH_TREE_SPACE), version)
     except Exception:
@@ -485,9 +538,10 @@ def main() -> int:
     print(
         "rebuild catalog+serving: works=%d citations=%d edges=%d "
         "serials=%d succession=%d issn_redirects=%d conflicts=%d "
-        "trees=%d truncated+rewritten in %.1fs, pause released"
+        "form_conflicts=%d trees=%d truncated+rewritten in %.1fs, "
+        "pause released"
         % (works, works, edges, serials, sucs, redirects, conflicts,
-           trees, time.time() - started)
+           form_conflicts, trees, time.time() - started)
     )
     return 0
 

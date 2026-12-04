@@ -357,6 +357,51 @@ s8:create_index('dui_version', {
 })
 log.info('schema: mesh_tree space ready (tree_no+dui+version PK; dui+version tree; rebuild-backed serving slice)')
 
+-- issn_form_conflict (queue item 6): the form-side twin of the
+-- item-14 issn_conflict evidence. The serline load writes one ^issn
+-- redirect per raw 022 form, last-gated_set-wins, so a form claimed
+-- by records with DIFFERENT serial keys serves one claimant with
+-- zero hint of the other. This space holds the explicit evidence
+-- written by ils/tools/issn_form_conflict_apply.py for the
+-- ANOMALY-class contested forms (ils/tools/diag_issn_forms.py
+-- adjudicates; same-title and lineage-linked forms stay
+-- last-writer-served by the doctrine). One tuple per claimant:
+-- ^entity("issn", form, "conflict", cid) = title~target, unpacked
+-- with rpartition("~") so a tilde inside a title can never corrupt
+-- the target. The NEW "issn" ^entity family is deliberately not
+-- ^issn itself (subscripting the redirect global would pollute the
+-- ^issn walks) and not the serial family (rebuild_serials would
+-- misread forms as serial keys). Rebuild-backed ONLY (the evidence
+-- depth carries no trigger defs): re-run
+-- ils/sync/rebuild_catalog.py after the apply tool.
+local s9 = box.space.issn_form_conflict
+if s9 then
+  local fmt = s9:format()
+  if 4 ~= #fmt or 'source' ~= fmt[1].name or 'cid' ~= fmt[2].name
+    or 'title' ~= fmt[3].name or 'target' ~= fmt[4].name then
+    s9:drop()
+    s9 = nil
+    log.warn('schema: dropped foreign-format issn_form_conflict (disposable '
+      .. 'projection; run ils/sync/rebuild_catalog.py to restore it '
+      .. 'from globals)')
+  end
+end
+s9 = s9 or box.schema.space.create('issn_form_conflict', {
+  if_not_exists = true,
+  format = {
+    { name = 'source', type = 'string' },
+    { name = 'cid',    type = 'string' },
+    { name = 'title',  type = 'string' },
+    { name = 'target', type = 'string' },
+  },
+})
+s9:create_index('primary', {
+  type = 'tree',
+  parts = { { 1, 'string' }, { 2, 'string' } },
+  if_not_exists = true,
+})
+log.info('schema: issn_form_conflict space ready (source+cid PK; rebuild-backed form-collision evidence)')
+
 -- Phase 1 loopback-only auth (see header). Re-granting the same
 -- universe privileges RAISES, it is not a no-op (found live Dec 3
 -- 2026: the FIRST boot's grant stuck, and every later boot errored
