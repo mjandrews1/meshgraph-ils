@@ -17,7 +17,9 @@ of a malformed tree number. Queue item 6 adds: a form-conflict array
 that leaks onto the direct-hit path (the collision is the form's, the
 key's answer stays clean), a form-collision array dropped from the
 redirect path, and a clean redirect silently growing a form_conflict
-key.
+key. The live-run fix (Dec 4 2026) adds the DIRECT-HIT class pin: a
+contested form that is ALSO a serial key serves the key-owner serial
+clean under the recorded redirect-path scope.
 """
 import collections.abc
 import http.client
@@ -150,6 +152,10 @@ def _stub_data():
             ("1234-5678", "Journal of Tests"),
             ("8765-4321", "Other Serial"),
             ("9999-0001", "Third Serial"),
+            # Queue item 6 live-run fix: a contested form that is ALSO
+            # a serial key (0005-0005 is the ISSN-L of a third serial,
+            # the live 0001-0944 / 0009-9279 class).
+            ("0005-0005", "Key Owner Serial"),
         ],
         # Raw ISSN form -> canonical serial key.
         "issn_redirect": [
@@ -162,6 +168,11 @@ def _stub_data():
             # DIFFERENT serial keys - the redirect serves one and the
             # form_conflict array lists every claimant.
             ("0004-0004", "1234-5678"),
+            # The direct-hit class: claimants wrote a redirect for
+            # this form too, but the serial space holds the form as a
+            # key, so the route answers the direct hit first and
+            # never consults this row.
+            ("0005-0005", "1234-5678"),
         ],
         "succession": [
             # Numeric order after hiding: 1 (Other), 2 (Third), 10 (Late).
@@ -189,6 +200,11 @@ def _stub_data():
         "issn_form_conflict": [
             ("0004-0004", "9900010", "Journal of Tests", "1234-5678"),
             ("0004-0004", "9900009", "Contested Other Serial", "9999-0001"),
+            # Evidence also exists for the direct-hit form 0005-0005 -
+            # written by the apply tool, unreachable under the
+            # recorded redirect-path scope.
+            ("0005-0005", "9900021", "Claimant One", "9999-0001"),
+            ("0005-0005", "9900022", "Claimant Two", "1234-5678"),
         ],
         # MeSH hierarchy projection (queue item 7). The boundary bite
         # lives here: C10.1145 is a SIBLING of C10.114 (the dot
@@ -424,6 +440,21 @@ def test_form_conflict_absent_on_direct_hit(base_url):
     assert "form_conflict" not in obj
 
 
+def test_form_conflict_direct_hit_form_key_serves_clean(base_url):
+    """LIVE-FACT PIN (Dec 4 2026, first ils-suite8 run): a contested
+    form can ALSO be a serial key (live: 0001-0944, 0009-9279). The
+    route answers the direct hit on the key-owner serial first and
+    never consults issn_redirect, so under the recorded redirect-path
+    scope NO form_conflict surfaces - the exact boundary the
+    acceptance scenario's given step now skips, and the recorded
+    residue on the queue item."""
+    status, obj, _ = _jget(base_url, "/opac/serial/0005-0005")
+    assert status == 200
+    assert obj["key"] == "0005-0005"  # the direct hit, not the redirect
+    assert obj["title"] == "Key Owner Serial"
+    assert "form_conflict" not in obj  # redirect-path scope, pinned
+
+
 def test_clean_redirect_keeps_exact_shape(base_url):
     """An uncontested redirect keeps the EXACT response shape patrons
     see today: no form_conflict key, no conflict key (the old
@@ -437,12 +468,13 @@ def test_clean_redirect_keeps_exact_shape(base_url):
 
 
 def test_staff_space_issn_form_conflict_count(base_url):
-    """The new space joins the staff-count allowlist (KNOWN_SPACES)."""
+    """The new space joins the staff-count allowlist (KNOWN_SPACES):
+    2 redirect-path rows + 2 direct-hit-class rows."""
     status, obj, _ = _jget(
         base_url, "/staff/space/issn_form_conflict/count",
         auth="Bearer stafftok")
     assert (status, obj) == (200, {"space": "issn_form_conflict",
-                                   "count": 2})
+                                   "count": 4})
 
 
 def test_staff_auth_ladder(base_url):

@@ -17,6 +17,12 @@ more than one record. This census names them and splits the classes:
                     zero hint of the other - the form-side twin of the
                     item-14 shared-$l wrong
 
+A different-target form can ALSO be a serial key itself (the ISSN-L
+of a THIRD serial; live fact Dec 4 2026: 0001-0944, 0009-9279). The
+OPAC route answers the direct hit on the key-owner serial first and
+never consults ^issn, so redirect-path evidence never surfaces for
+that direct-hit subclass - counted and printed separately below.
+
 different-target groups are adjudicated with diag_shared_l's OWN
 classify() (imported, so the adjudication cannot drift): same-title /
 lineage-linked are CORRECT by the item-14 doctrine and stay
@@ -55,17 +61,24 @@ def _mods():
 
 
 def census(files):
-    """(forms, scanned, skipped) - the raw-form census.
+    """(forms, scanned, skipped, keys) - the raw-form census.
 
     forms: raw form -> list of claimant dicts (diag_shared_l's census
     shape plus "key", the claimant's own serial key from the loader's
     record_key). A record claims every raw form in its raw_issns
     EXCEPT its own key (the loader's redirect-write condition,
     verbatim); works never write redirects and are not claimants.
+    keys: the set of canonical serial keys (every ok record's
+    ISSN-L). A contested form that is ALSO a key is the DIRECT-HIT
+    class (live fact, Dec 4 2026 first ils-suite8 run: 0001-0944 and
+    0009-9279): the OPAC route answers the direct hit on the
+    key-owner serial first and never consults ^issn, so
+    redirect-path evidence never surfaces for that class.
     """
     _diag, mod = _mods()
     scanned = skipped = 0
     forms = {}
+    keys = set()
     for path in files:
         with mod._open_stream(path) as f:
             for status, kind, payload in mod.iter_records(f, "serline"):
@@ -75,6 +88,8 @@ def census(files):
                 scanned += 1
                 if payload["kind"] != "serial":
                     continue
+                if payload["issn_l"]:
+                    keys.add(payload["issn_l"])
                 key = mod.record_key(payload, "serline")
                 for raw in payload["raw_issns"]:
                     if raw == key:
@@ -85,7 +100,7 @@ def census(files):
                         "raw": payload["raw_issns"],
                         "suc": payload["succession"], "key": key,
                     })
-    return forms, scanned, skipped
+    return forms, scanned, skipped, keys
 
 
 def split(forms):
@@ -107,7 +122,7 @@ def main(argv=None):
         print("usage: diag_issn_forms.py <serfile.marcxml.xml[.gz]> [...]",
               file=sys.stderr)
         return 2
-    forms, scanned, skipped = census(files)
+    forms, scanned, skipped, keys = census(files)
     multi, same_target, contested = split(forms)
     hist = {"same-title": 0, "lineage-linked": 0, "anomaly": 0}
     classified = {}
@@ -116,6 +131,8 @@ def main(argv=None):
         hist[cls] += 1
         classified[f] = cls
     claimants = sum(len(cs) for cs in multi.values())
+    dh = {f for f in contested if f in keys}
+    dh_anom = {f for f in dh if classified[f] == "anomaly"}
 
     print("diag_issn_forms: raw-ISSN-form redirect-collision census "
           "(read-only)")
@@ -127,6 +144,9 @@ def main(argv=None):
           % len(same_target))
     print("  different-target forms: %d (contested: the collision class)"
           % len(contested))
+    print("  direct-hit contested forms: %d of %d (also a serial key:"
+          " the route serves the key-owner serial, evidence never"
+          " surfaces)" % (len(dh), len(contested)))
     print("  adjudication: same-title=%d lineage-linked=%d anomaly=%d"
           % (hist["same-title"], hist["lineage-linked"], hist["anomaly"]))
     for cls in ("anomaly", "lineage-linked", "same-title"):
@@ -143,6 +163,12 @@ def main(argv=None):
               "doctrine); explicit form-conflict evidence for this "
               "class is written by "
               "ils/tools/issn_form_conflict_apply.py")
+        if dh_anom:
+            print("  NOTE: %d anomaly forms are also serial keys (the "
+                  "direct-hit class): the apply tool still writes "
+                  "their evidence, but the route serves the "
+                  "key-owner serial first so it never surfaces "
+                  "(recorded residue, queue item 6)" % len(dh_anom))
     return 0
 
 

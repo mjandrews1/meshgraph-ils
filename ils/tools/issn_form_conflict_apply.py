@@ -81,7 +81,14 @@ def apply_conflicts(files):
     """
     diagf = _diag_forms()
     diag, mod = diagf._mods()
-    forms, scanned, skipped = diagf.census(files)
+    # keys (the direct-hit subclass, forms that are also serial keys)
+    # are NOT filtered here: the evidence is written for every
+    # anomaly form present in ^issn - under the recorded redirect-
+    # path serving scope it stays unreachable for that subclass (the
+    # route answers the key-owner serial first), but it is cheap,
+    # self-healing, and already correct if the serving scope is ever
+    # widened; the census names the subclass.
+    forms, scanned, skipped, _keys = diagf.census(files)
     multi, _same_target, _contested = diagf.split(forms)
     stats = {"forms": 0, "nodes": 0, "writes": 0, "skipped": 0,
              "pruned": 0, "unloaded": 0}

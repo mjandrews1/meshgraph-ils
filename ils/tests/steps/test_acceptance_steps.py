@@ -1028,10 +1028,22 @@ def descriptor_in_subtree_answer(engine_ctx):
 @given("a raw ISSN form carries explicit form-conflict evidence")
 def raw_form_carries_form_conflict(engine_ctx, ydb):
     for form in _walk(ydb, "^entity", ("issn",)):
-        if ydb.data("^entity", ("issn", form, "conflict")):
-            engine_ctx["form_conflict_form"] = form
-            return
-    pytest.skip("no form-conflict evidence in globals "
+        if not ydb.data("^entity", ("issn", form, "conflict")):
+            continue
+        # LIVE FACT (Dec 4 2026, first ils-suite8 run): a contested
+        # form can ALSO be a serial key (the first evidence form,
+        # 0001-0944, is the ISSN-L of a third serial): the route
+        # answers the DIRECT hit on the key-owner serial first and
+        # never consults ^issn, so redirect-path evidence never
+        # surfaces for that class. The recorded scope is the
+        # REDIRECT path (the scenario's own title), so the walk
+        # skips the direct-hit class; the census names it and it is
+        # the recorded residue on the queue item.
+        if ydb.data("^entity", ("serial", form)):
+            continue
+        engine_ctx["form_conflict_form"] = form
+        return
+    pytest.skip("no redirect-path form-conflict evidence in globals "
                 "(ils/tools/issn_form_conflict_apply.py not run yet)")
 
 
@@ -1043,7 +1055,15 @@ def serial_fetched_by_form(engine_ctx):
         r = _route_or_skip(
             client, "/opac/serial/" + engine_ctx["form_conflict_form"])
         assert r.status_code == 200, r.text
-        engine_ctx["form_conflict_body"] = r.json()
+        body = r.json()
+        # the scenario is the REDIRECT-path property: prove the fetch
+        # actually resolved through ^issn (a key equal to the form
+        # would mean a direct hit, excluded by the given step)
+        assert body["key"] != engine_ctx["form_conflict_form"], (
+            "the fetch resolved as a direct hit (the form is a serial "
+            "key); the scenario is the redirect-path property"
+        )
+        engine_ctx["form_conflict_body"] = body
 
 
 @then("every claimant of the form is listed in the answer")
