@@ -6,12 +6,18 @@ corpora here are SYNTHETIC, built in-test as RRF text wrapped in a real
 zipfile at the REAL member paths (rrf/RXNCONSO.RRF, rrf/RXNREL.RRF) -
 the sandbox cannot reach the licensed 262MB full release, and no
 real bytes of it exist outside Mark's storage. The shapes are grounded
-in the techdoc column layouts and the Dec 5 2026 probe measurements
+in the techdoc column layouts and the Dec 5-6 2026 probe measurements
 (19/17 pipe-fields with trailing empties, SAB=RXNORM filter classes,
-AUI-level rows with empty RXCUIs, the RELA-empty fallback, the co-CUI
-crosswalk artifact scrx_scr_rx_pairs.tsv); the REAL-BYTE GATE IS THE
-LIVE RUN, whose census lines verify against the recorded expectations
-(the item-14 doctrine verbatim).
+AUI-level rows with empty RXCUIs, the STYPE literals CUI/AUI - the
+Dec 6 rxn_stype probe's live census: 1,686,608 CUI/CUI + 588,261
+AUI/AUI, zero others; the RELA-empty fallback, the co-CUI crosswalk
+artifact scrx_scr_rx_pairs.tsv); the REAL-BYTE GATE IS THE LIVE RUN,
+whose census lines verify against the recorded expectations (the
+item-14 doctrine verbatim). The first fixture build carried the
+field-NAME-derived literals RXCUI/RXAUI - the same wrong assumption
+the loader's first gate made, disproven by the Dec 6 probe and by the
+Dec 5 live zero-edges run; the odd-typed regression test pins the
+class.
 
 The loader is imported lazily by file path (spec_from_file_location)
 so collection is safe anywhere without YottaDB bindings: nothing here
@@ -64,8 +70,8 @@ def _conso_row(rxcui, lat="ENG", sab="RXNORM", tty="SCD", stre="Name",
     return "|".join(fields)
 
 
-def _rel_row(rxcui1, stype1="RXCUI", rel="has_ingredient", rxcui2="",
-             stype2="RXCUI", rela="has_ingredient", sab="RXNORM"):
+def _rel_row(rxcui1, stype1="CUI", rel="has_ingredient", rxcui2="",
+             stype2="CUI", rela="has_ingredient", sab="RXNORM"):
     fields = [rxcui1, "RXAUI1", stype1, rel, rxcui2, "RXAUI2", stype2,
               rela, "RUI", "SRUI", sab, "SL", "DIR", "SUPPRESS", "CVF",
               "", ""]
@@ -142,12 +148,12 @@ def test_iter_rel_yields_rows():
     mod = _loader()
     rows = "\r\n".join([
         _rel_row("101", rxcui2="202"),
-        _rel_row("101", stype1="RXAUI", stype2="RXAUI", rela=""),
+        _rel_row("101", stype1="AUI", stype2="AUI", rela=""),
     ]) + "\r\n"
     got = list(mod.iter_rel(io.StringIO(rows)))
-    assert got == [("101", "RXCUI", "has_ingredient", "202", "RXCUI",
+    assert got == [("101", "CUI", "has_ingredient", "202", "CUI",
                     "has_ingredient", "RXNORM"),
-                   ("101", "RXAUI", "has_ingredient", "", "RXAUI", "",
+                   ("101", "AUI", "has_ingredient", "", "AUI", "",
                     "RXNORM")], got
 
 
@@ -307,8 +313,8 @@ def test_rel_edge_identity_in_subscript(tmp_path, monkeypatch, capsys):
                       ("rxnorm", "101", "rel", "has_ingredient",
                        "202"))] == b"has_ingredient~202"
     out = capsys.readouterr().out
-    assert "rel rxnorm: rows=1 cui-level=1 aui-level=0 cui-empty=0 " \
-           "unlabeled=0" in out
+    assert ("rel rxnorm: rows=1 cui-level=1 aui-level=0 cui-empty=0 "
+           "unlabeled=0 odd-typed=0") in out
     assert "rel edges: leaves written=1 unchanged=0 (full)" in out
 
 
@@ -318,7 +324,7 @@ def test_rel_aui_level_and_non_rxnorm_skipped(tmp_path, monkeypatch,
     fake = _FakeYDB()
     zp, xp = _plant(tmp_path,
                     [_conso_row("101", stre="Drug A")],
-                    [_rel_row("101", stype1="RXAUI", stype2="RXAUI",
+                    [_rel_row("101", stype1="AUI", stype2="AUI",
                               rxcui2=""),
                      _rel_row("101", sab="MMSL", rela="has_inactive_ingredient",
                               rxcui2="202")],
@@ -430,6 +436,37 @@ def test_rel_cui_empty_counted_skipped(tmp_path, monkeypatch, capsys):
     assert ("WARNING: 1 CUI-typed relation rows with an empty RXCUI "
             "field") in out
     assert not any(len(k[1]) > 2 and k[1][2] == "rel" for k in fake.tree)
+
+
+def test_rel_odd_stype_literal_skipped_counted(tmp_path, monkeypatch,
+                                               capsys):
+    # THE DEC 6 LIVE BUG, PINNED: the corpus's STYPE literals are
+    # CUI/AUI (rxn_stype probe, live), NOT RXCUI/RXAUI as the column
+    # names suggest. The first gate build compared against "RXCUI",
+    # matched NOTHING, and the Dec 5 live run wrote ZERO edges with
+    # cui-level=0 (all 2,274,869 rows fell into the aui-level
+    # catch-all). A row with an unexpected STYPE literal (renamed or
+    # mixed, e.g. "SCUI"/"CUI") is now counted + WARNed + skipped as
+    # odd-typed, separated from the AUI class - a literal drift is a
+    # census fact, never a silent zero-edges load
+    mod = _loader()
+    fake = _FakeYDB()
+    zp, xp = _plant(tmp_path,
+                    [_conso_row("101", stre="Drug A"),
+                     _conso_row("202", tty="IN", stre="Ingredient X")],
+                    [_rel_row("101", stype1="RXCUI", stype2="RXCUI",
+                              rela="has_ingredient", rxcui2="202"),
+                     _rel_row("101", stype1="SCUI", stype2="CUI",
+                              rela="has_ingredient", rxcui2="202")],
+                    "scr_ui\trxcui\tumls_cui\n")
+    _run(mod, fake, monkeypatch, zp, xp)
+    out = capsys.readouterr().out
+    assert ("cui-level=0 aui-level=0 cui-empty=0 unlabeled=0 "
+            "odd-typed=2") in out
+    assert ("WARNING: 2 RXNREL rows with unexpected STYPE literals"
+            " (skipped, counted; a release shape drift is a census "
+            "fact, not a load gate) e.g. RXCUI/RXCUI") in out
+    assert not any(len(k[1]) == 5 and k[1][2] == "rel" for k in fake.tree)
 
 
 # --- xwalk pass design ---
@@ -597,7 +634,9 @@ _GARDEN_REL = [
     _rel_row("101", rela="has_ingredient", rxcui2="202"),
     _rel_row("101", rela="has_ingredient", rxcui2="202"),
     _rel_row("202", rel="isa", rela="", rxcui2="303"),
-    _rel_row("101", stype1="RXAUI", stype2="RXAUI", rxcui2=""),
+    _rel_row("101", stype1="AUI", stype2="AUI", rxcui2=""),
+    _rel_row("101", stype1="RXCUI", stype2="RXCUI",
+             rela="has_ingredient", rxcui2="606"),
     _rel_row("101", sab="MMSL", rela="has_inactive_ingredient",
              rxcui2="202"),
     _rel_row("101", rela="has_ingredient", rxcui2=""),
@@ -637,11 +676,12 @@ def test_main_end_to_end(tmp_path, monkeypatch, capsys):
         "Caf\u00e9ine 500".encode("utf-8")
     # the MMSL-staging row loaded nothing
     assert ("^entity", ("rxnorm", "505")) not in fake.tree
-    # rel pass: 8 rows, 7 RXNORM, 1 aui-level, 1 cui-empty, 5 CUI-level,
-    # 1 unlabeled; 4 distinct leaves (the duplicate row is an unchanged
-    # no-op)
-    assert ("rel rxnorm: rows=7 cui-level=5 aui-level=1 cui-empty=1 "
-            "unlabeled=1") in out
+    # rel pass: 9 rows, 8 RXNORM, 1 aui-level, 1 odd-typed (the Dec 6
+    # live-literal bug class: "RXCUI" is not a corpus literal), 1
+    # cui-empty, 5 CUI-level, 1 unlabeled; 4 distinct leaves (the
+    # duplicate row is an unchanged no-op)
+    assert ("rel rxnorm: rows=8 cui-level=5 aui-level=1 cui-empty=1 "
+            "unlabeled=1 odd-typed=1") in out
     assert "rel edges: leaves written=4 unchanged=1 (full)" in out
     assert fake.tree[("^entity", ("rxnorm", "101", "rel",
                                  "has_ingredient",
@@ -653,6 +693,10 @@ def test_main_end_to_end(tmp_path, monkeypatch, capsys):
     assert fake.tree[("^entity", ("rxnorm", "101", "rel",
                                  "has_ingredient",
                                  "999"))] == b"has_ingredient~999"
+    # the odd-typed row's would-be leaf is NOT written (the wrong-
+    # literal class loads nothing)
+    assert ("^entity", ("rxnorm", "101", "rel", "has_ingredient",
+                        "606")) not in fake.tree
     # xwalk pass: header + 4 pairs; C000099/707 both missing, kept
     assert "xwalk: pairs=4 leaves written=4 unchanged=0 (full) header=1" \
         in out
@@ -666,6 +710,9 @@ def test_main_end_to_end(tmp_path, monkeypatch, capsys):
                       ("mesh", "C000099", "rxnorm", "707"))] == b"707"
     # the WARN garden
     assert "WARNING: 1 same-class atoms with a divergent STR" in out
+    assert ("WARNING: 1 RXNREL rows with unexpected STYPE literals"
+            " (skipped, counted; a release shape drift is a census "
+            "fact, not a load gate) e.g. RXCUI/RXCUI") in out
     assert ("WARNING: 1 CUI-typed relation rows with an empty RXCUI "
             "field") in out
     assert "WARNING: 1 relation target RXCUIs not loaded" in out

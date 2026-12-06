@@ -86,13 +86,25 @@ REL PASS (RXNREL, SAB=RXNORM, CUI-level only):
     relation set (the full-build doctrine: has_ingredient,
     has_tradename, doseform, isa and the rest land together, the RELA
     census prints the live mix, consumers filter by label). The file
-    bounds the write set: 7,509,763 total rows is the ceiling, the
-    Metathesaurus comparison (2.4M CUI-level) suggests millions-class
-    leaves, minutes at loader rates.
-  * CUI-level selection is by the file's OWN type fields: STYPE1 ==
-    STYPE2 == "RXCUI"; AUI-level rows (the measured empty-RXCUI
-    shape) are counted, skipped - they cannot join node keys. A row
-    TYPED RXCUI with an empty RXCUI field is an odd fact: counted +
+    bounds the write set: the native RXNORM CUI-level class is
+    MEASURED 1,686,608 rows (the Dec 6 rxn_stype probe; the
+    Metathesaurus MRREL 2.42M-row slice is its DERIVED CUI join, not
+    the native's own), minutes at loader rates.
+  * CUI-level selection is by the file's OWN type fields with the
+    literals the corpus uses: STYPE1 == STYPE2 == "CUI" - NOT "RXCUI"
+    as the column NAMES suggest. The Dec 6 rxn_stype probe measured
+    the Nov 2026 release's SAB=RXNORM rows: 1,686,608 CUI/CUI +
+    588,261 AUI/AUI, zero other literals, and the CUI/CUI class
+    carries BOTH RXCUI fields populated while AUI/AUI carries both
+    empty (the cross-tab is exact, no mixed rows). The first gate
+    build compared against "RXCUI", matched NOTHING, and the Dec 5
+    live run wrote ZERO edges with cui-level=0 - the bug class the
+    odd-typed counter now separates. AUI-level rows (the measured
+    empty-RXCUI shape) are counted, skipped - they cannot join node
+    keys. ANY OTHER STYPE pair is counted + WARNed + skipped as
+    odd-typed (a future release's literal drift is a census fact,
+    never a silent zero-edges load). A row TYPED CUI with an empty
+    RXCUI field is an odd fact: counted +
     WARNed + skipped (a reference that cannot become a key is a
     dangling-probe fact, not a load gate; a row's OWN malformed key
     aborts, a reference's emptiness is NLM's fact).
@@ -270,7 +282,10 @@ def iter_rel(stream):
     17 with trailing empties, 0 odd rows live). CUI-level selection by
     the file's own STYPE fields, the SAB filter, and the semantic gates
     are main()'s. Positions 0-based: RXCUI1=0 STYPE1=2 REL=3 RXCUI2=4
-    STYPE2=6 RELA=7 SAB=10.
+    STYPE2=6 RELA=7 SAB=10. STYPE VALUES are the literals CUI/AUI
+    (rxn_stype probe, Dec 6 live) - NOT RXCUI/RXAUI as the field names
+    suggest; main() gates on the corpus literals and counts any other
+    pair as odd-typed.
     """
     for line in stream:
         line = line.rstrip("\r\n")
@@ -412,6 +427,8 @@ def main(argv=None):
     rel_rx_rows = 0
     rel_aui = 0
     rel_cui_empty = 0
+    rel_odd = 0
+    odd_example = ""
     unlabeled = 0
     rel_cui_level = 0
     edge_written = edge_unchanged = 0
@@ -428,8 +445,18 @@ def main(argv=None):
             if sab != "RXNORM":
                 continue  # MMSL-class: staging-side, census only
             rel_rx_rows += 1
-            if stype1 != "RXCUI" or stype2 != "RXCUI":
-                rel_aui += 1  # AUI-level: cannot join node keys
+            if (stype1, stype2) != ("CUI", "CUI"):
+                if (stype1, stype2) == ("AUI", "AUI"):
+                    rel_aui += 1  # atom-level: cannot join node keys
+                else:
+                    # unexpected STYPE literal (renamed or mixed): the
+                    # Dec 6 live lesson - the first gate build compared
+                    # against "RXCUI", the corpus literal is "CUI", the
+                    # match was EMPTY and the run wrote zero edges with
+                    # cui-level=0. A literal drift is now a COUNTED
+                    # census fact + WARN, never a silent zero load
+                    rel_odd += 1
+                    odd_example = odd_example or "%s/%s" % (stype1, stype2)
                 continue
             if not rxcui1 or not rxcui2:
                 # typed RXCUI but the field is empty: an odd reference,
@@ -571,8 +598,9 @@ def main(argv=None):
                                           " ".join("%s=%d" % kv
                                                    for kv in rel_sab_top)))
     print("  rel rxnorm: rows=%d cui-level=%d aui-level=%d cui-empty=%d "
-          "unlabeled=%d"
-          % (rel_rx_rows, rel_cui_level, rel_aui, rel_cui_empty, unlabeled))
+          "unlabeled=%d odd-typed=%d"
+          % (rel_rx_rows, rel_cui_level, rel_aui, rel_cui_empty, unlabeled,
+             rel_odd))
     print("  rel edges: leaves written=%d unchanged=%d (%s) "
           "[rows minus leaves = within-run duplicate rows, "
           "value-identity no-ops]"
@@ -588,6 +616,10 @@ def main(argv=None):
         print("  WARNING: %d CUI-typed relation rows with an empty RXCUI "
               "field (skipped, no key to write; NLM oddity census)"
               % rel_cui_empty)
+    if rel_odd:
+        print("  WARNING: %d RXNREL rows with unexpected STYPE literals "
+              "(skipped, counted; a release shape drift is a census "
+              "fact, not a load gate) e.g. %s" % (rel_odd, odd_example))
     if missing_target:
         print("  WARNING: %d relation target RXCUIs not loaded this run "
               "(kept as rel evidence; spurious under --max) e.g. %s"
