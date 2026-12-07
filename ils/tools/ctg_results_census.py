@@ -331,6 +331,11 @@ def main(argv=None):
                 per_record_inst_max_nct = nct
         if args.max and json_entries >= args.max:
             break
+        if json_entries % 100000 == 0:
+            print("  ... %d members, %.0f/s, %.1fs elapsed"
+                  % (json_entries,
+                     json_entries / (time.perf_counter() - t0),
+                     time.perf_counter() - t0), flush=True)
     elapsed = time.perf_counter() - t0
 
     # --- sample dumps ---
