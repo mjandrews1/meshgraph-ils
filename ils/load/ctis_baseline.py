@@ -862,4 +862,4 @@ def main(argv=None, transport=None, ydb=None):
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    main()

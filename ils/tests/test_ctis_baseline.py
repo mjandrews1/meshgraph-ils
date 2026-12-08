@@ -535,3 +535,22 @@ def test_all_mode_end_to_end(tmp_path, monkeypatch):
     assert ("^entity", ("ctis", _ct(0))) in fake.tree
     assert ("^entity", ("ctis", _ct(1))) in fake.tree
     assert len([k for k in fake.tree if k[0] == "^load"]) == 8
+
+
+# --- the __main__ launcher exit-code contract ---
+
+def test_main_launcher_exit_code_contract():
+    """Regression for the Dec 8 live smoke: the unit exited
+    status=1/FAILURE on a GREEN fetch because the launcher read
+    sys.exit(main()) and main() returns the stats DICT - the classic
+    non-int sys.exit trap (the dict is dumped to stderr and the exit
+    code is 1 even on success). The launcher must call main() bare;
+    the loud aborts (raise SystemExit) keep their exit-1 semantics
+    unchanged, and SystemExit propagates through a bare main() call
+    exactly the same way."""
+    with open(TOOL_PATH, encoding="utf-8") as f:
+        src = f.read()
+    assert "sys.exit(main())" not in src
+    tail = src[src.rindex('if __name__ == "__main__":'):]
+    assert "sys.exit" not in tail, tail
+    assert "main()" in tail
