@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-r"""ctis_probe2.py - EU CTIS public-API dialect probe, round 2 (item 16
+r"""ctis_probe2.py - EU CTIS public-API dialect probe, round 2b (item 16
 leg 2; read-only network probe, stdlib-only, measured-not-assumed).
 
 PROBE 1'S VERDICT (live, guest, Dec 7-8 2026): the endpoint is alive and
@@ -8,57 +8,64 @@ flat page/size body ladders returned the byte-identical EMPTY payload
 (fp of "{}") - the server ignores flat params and demands a structured
 query; GET answers 403 (method mismatch, not an auth wall).
 
-THE ROUND-2 HYPOTHESIS (web-grounded Dec 8, off a maintained working
-implementation, rfhb/ctrdata at master d3cfc3a; still a HYPOTHESIS until
-this probe measures it live): the search body is a NESTED ENVELOPE
-{"pagination":{"page":N,"size":S},"searchCriteria":{...},"sort":
-{"property":"decisionDate","direction":"DESC"}} - ctrdata's source
-marks the sort field "needed for proper server response"; text criteria
-shape {"containAll":"..."}; empty criteria {} = ALL trials.
+ROUND 2 LIVE RESULTS (guest, Dec 8 2026): the nested envelope CONFIRMED
+(records return; pages advance); corpus totalElements=12,980 /
+totalPages=130 at size 100, so the 10k-summaries ceiling workaround is
+LOAD-BEARING (30 pages past page 100); the MG cohort via containAll
+"myasthenia gravis" total=56; rows carry a per-record lastUpdated field
+(the refresh watermark, the CT.gov versionHolder pattern). ROUND 2'S
+RSS AND RETRIEVE MEASUREMENTS WERE INVALIDATED by a probe path bug
+(the base already ends in /ctis-public-api; round 2 appended
+/ctis-public-api AGAIN, so both calls hit a doubled path whose
+200-error body is not the feed and whose retrieve answered the SPA
+HTML shell - the sibling-path trap demonstrated live on our own bug).
+ROUND 2b fixes the derivation (api_root()), dumps the RAW RSS bytes for
+byte-level diagnosis, prints the FULL row-key and pagination censuses,
+and disambiguates the sort question with ASC probes.
 
-THE SIX MEASUREMENTS (the leg-2 loader session's ground truth):
-  1. DIALECT CONFIRMATION - does the nested envelope return records
-     where probe 1's flat ladders returned the identical empty page?
-     Advance is judged by FIRST-RECORD FINGERPRINT across pages 1 and
-     2, never by a field name.
-  2. CORPUS + CEILING - totalPages / totalElements at size 100; the
-     pages-needed projection; and whether totalPages > 100 (the CTIS
+THE MEASUREMENTS (the leg-2 loader session's ground truth):
+  1. DIALECT CONFIRMATION - first-record fingerprints across pages
+     1 and 2 (advance is judged by fingerprint, never by a field name).
+  2. CORPUS + CEILING - totalElements / totalPages at size 100; the
+     pages-needed projection; whether totalPages > 100 (the CTIS
      10,000-summaries ceiling, ctrdata issue #59: pages past 100 must
-     flip sort to ASC and renumber - load-bearing if the corpus really
-     is ~12.7k).
+     flip sort to ASC and renumber - measured load-bearing at 130).
   3. MG COHORT - containAll "myasthenia gravis" totalElements: the
-     EU-side MG trial count, the pilot's controlled-study tier input.
-  4. RSS CHANGE WINDOW - GET /ctis-public-api/rss/updates.rss: item
-     count, date fields, distinct CT numbers - the weekly-refresh
-     change signal (ctrdata's rerun machinery uses it as the
-     last-7-days signal). Note the trap: search_criteria (UNDERSCORE)
-     in the RSS query param vs searchCriteria (CAMELCASE) in the POST
-     body - the CUI/STYPE literal-drift class, printed never assumed.
-  5. RETRIEVE SHAPE - GET /retrieve/{ctNumber} for one trial: byte
-     size, top-level keys, secondaryIdentifyingNumbers.nctNumber (the
-     CT.gov join key), eudraCtInfo (the EudraCT join key),
-     ctPublicStatusCode, and the row-vs-retrieve date formats.
-  6. SORT SUPPORT - one search with sort.property=lastUpdated (the
-     watermark candidate): if the first-record fingerprint differs
-     from the decisionDate sort, a recency sort EXISTS for refresh;
-     an echoed page means it does not (honest print either way).
+     EU-side MG trial count (measured 56 in round 2; re-verified).
+  4. RSS CHANGE WINDOW - GET {api-root}/rss/updates.rss: item count,
+     date fields, distinct CT numbers - the weekly-refresh change
+     signal. On ANY parse failure the RAW bytes are dumped to the
+     samples dir and their head printed - read off bytes, never
+     guessed. Note the trap: search_criteria (UNDERSCORE) in the RSS
+     query param vs searchCriteria (CAMELCASE) in the POST body.
+  5. RETRIEVE SHAPE - GET {api-root}/retrieve/{ctNumber} for one
+     trial: byte size, top-level keys, secondaryIdentifyingNumbers.
+     nctNumber (the CT.gov join key), eudraCtInfo (the EudraCT join
+     key), ctPublicStatusCode, and the row-vs-retrieve date formats.
+  6. SORT SUPPORT - three probes: lastUpdated DESC vs decisionDate
+     DESC (round 2 measured an ECHO - ambiguous: ignored-param vs
+     coincidence), decisionDate ASC vs DESC (does the DIRECTION bite?),
+     and lastUpdated ASC vs decisionDate ASC (does the PROPERTY bite?).
+     The verdict is printed per-probe; the row-level lastUpdated field
+     is the watermark regardless.
 
-TRAPS THIS PROBE IS BUILT AGAINST (all from the grounding sources,
-all handled loudly): a sibling path can serve the Angular HTML shell
-with status 200 - every GET is gated on body classification, never
-on the status code; an unknown ctNumber returns {} with 200 - absence
-of ctNumber in the retrieve body is the ONLY not-found signal; and
-the 10k ceiling caps any single sorted query at 100 pages of 100.
+TRAPS THIS PROBE IS BUILT AGAINST: a sibling path can serve the Angular
+HTML shell with status 200 - every GET is gated on body classification,
+never on the status code; an unknown ctNumber returns {} with 200 -
+absence of ctNumber in the retrieve body is the ONLY not-found signal;
+the 10k ceiling caps any single sorted query at 100 pages of 100; and
+the api-root derivation NEVER appends /ctis-public-api twice (the round-2
+bug, pinned by the round-2b rehearsal's exact-path stub).
 
-POLITENESS: ~0.7s sleep between requests, 7 requests total, a named
+POLITENESS: ~0.7s sleep between requests, 9 requests total, a named
 User-Agent, 30s timeouts, two attempts per request. This is still a
-PROBE, not the crawl: it never fetches the corpus; the baseline
-crawler is the loader session's slice, sized by these measurements.
+PROBE, not the crawl: it never fetches the corpus; the baseline crawler
+is the loader session's slice, sized by these measurements.
 
-Sandbox rehearsal (--base-url against a local stub, or the
-FakeTransport rehearsal harness): the discovery/classification code
-is shape-agnostic and the gates (shell, not-found, ceiling) are
-pinned by the rehearsal before Mark's live run on the guest.
+Sandbox rehearsal: the stub uses a REALISTIC base URL mirroring the
+live default's shape (https://stub/ctis-public-api/search) and matches
+paths EXACTLY - a doubled path 404s in the stub and fails the test, the
+round-2 rehearsal gap (suffix matching re-certified the bug) closed.
 """
 import argparse
 import hashlib
@@ -72,7 +79,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 DEFAULT_SEARCH_URL = "https://euclinicaltrials.eu/ctis-public-api/search"
-RSS_PATH = "/ctis-public-api/rss/updates.rss"
+RSS_PATH = "/rss/updates.rss"
 USER_AGENT = "meshgraph-ils-ctis-probe/2.0 (research; contact via CTIS portal)"
 MG_TERM = "myasthenia gravis"
 SLEEP_S = 0.7
@@ -87,12 +94,25 @@ DATE_ISO_RE = re.compile(r"^\d{4}-\d{2}-\d{2}")
 # ------------------------------------------------------------- body builder
 def make_body(page=1, size=3, criteria=None,
               sort_property="decisionDate", direction="DESC"):
-    """The ctrdata-shaped nested envelope (the round-2 hypothesis)."""
+    """The ctrdata-shaped nested envelope (the round-2 hypothesis,
+    round-2-live CONFIRMED)."""
     return {
         "pagination": {"page": page, "size": size},
         "searchCriteria": criteria if criteria is not None else {},
         "sort": {"property": sort_property, "direction": direction},
     }
+
+
+def api_root(base_url):
+    """The API root for the sibling endpoints (rss, retrieve). The live
+    base ends in /ctis-public-api/search; the root is everything up to
+    and including /ctis-public-api. NEVER append /ctis-public-api again:
+    round 2 doubled it and both sibling measurements went to a wrong
+    path (200 error body / SPA shell - not API facts)."""
+    marker = "/ctis-public-api"
+    if marker in base_url:
+        return base_url.split(marker)[0] + marker
+    return base_url.rsplit("/", 1)[0]
 
 
 # ------------------------------------------------------------- transport
@@ -157,9 +177,11 @@ def _fingerprint(obj):
 def discover_envelope(obj):
     """Shape-agnostic CTIS search-envelope discovery. Returns (records,
     total, pagination_dict, keys, note). records = the longest list
-    value; total = an int keyed *total*/*count* anywhere shallow (the
-    top level or inside a pagination-shaped dict), else the largest
-    int, else None. Nothing is assumed about field names."""
+    value; total = an int keyed *total*/*count* anywhere shallow,
+    PREFERRING keys without "page" (totalElements is the corpus count;
+    totalPages is a derived page count - the round-2 rehearsal caught
+    the first-match rule reporting totalPages, which would have printed
+    the MG cohort as a page count)."""
     if isinstance(obj, list):
         return obj, len(obj), {}, [], "bare JSON list of %d" % len(obj)
     if not isinstance(obj, dict):
@@ -171,10 +193,6 @@ def discover_envelope(obj):
             records = v
     pag = obj.get("pagination")
     pag = pag if isinstance(pag, dict) else {}
-    # Total candidate: an int keyed total/count, PREFERRING keys without
-    # "page" (totalElements is the corpus count; totalPages is a derived
-    # page count - the rehearsal caught the first-match rule reporting
-    # totalPages, which would have printed the MG cohort as a page count).
     total = None
     fallback = None
     for k, v in list(obj.items()) + list(pag.items()):
@@ -259,7 +277,6 @@ def summarize_retrieve(obj, raw):
             if isinstance(v, str) and re.search(r"\d{4}-\d{5,7}", v):
                 eudra_no = v
                 break
-    dmy = iso = 0
     date_samples = {}
     counters = {"dmy": 0, "iso": 0}
 
@@ -281,20 +298,19 @@ def summarize_retrieve(obj, raw):
                 walk(v, prefix + "[]")
 
     walk(obj)
-    dmy, iso = counters["dmy"], counters["iso"]
     return {"found": True, "ctNumber": obj.get("ctNumber"),
             "keys": keys, "bytes": len(raw), "nctNumber": nct,
             "eudraCtInfo_present": eudra is not None,
             "eudraCtNumber": eudra_no,
             "ctPublicStatusCode": obj.get("ctPublicStatusCode"),
-            "dates_dmy": dmy, "dates_iso": iso,
+            "dates_dmy": counters["dmy"], "dates_iso": counters["iso"],
             "date_samples": date_samples}
 
 
 # ------------------------------------------------------------- the probe
 def run_probe(transport, base_url, samples_dir, sleep_s=SLEEP_S, out=print):
-    """The seven measurements. Returns a summary dict (the rehearsal
-    asserts on it); out is print live, a collector in rehearsal."""
+    """The measurements. Returns a summary dict (the rehearsal asserts
+    on it); out is print live, a collector in rehearsal."""
     summary = {}
     os.makedirs(samples_dir, exist_ok=True)
 
@@ -310,13 +326,13 @@ def run_probe(transport, base_url, samples_dir, sleep_s=SLEEP_S, out=print):
         dt = time.perf_counter() - t0
         kind, obj, note = classify_body(raw, ctype)
         if kind != "json":
-            out("  [search %-18s] status=%d %s %.2fs"
+            out("  [search %-22s] status=%d %s %.2fs"
                 % (label, status, note, dt))
             time.sleep(sleep_s)
             return None, None, dt
         recs, total, pag, keys, env_note = discover_envelope(obj)
         fp = _fingerprint(recs[0]) if recs else "-"
-        out("  [search %-18s] status=%d recs=%d total=%s fp=%s %.2fs %s"
+        out("  [search %-22s] status=%d recs=%d total=%s fp=%s %.2fs %s"
             % (label, status, len(recs) if recs is not None else -1,
                total, fp, dt, env_note[:110]))
         time.sleep(sleep_s)
@@ -335,24 +351,34 @@ def run_probe(transport, base_url, samples_dir, sleep_s=SLEEP_S, out=print):
         "page advance=%s" % (summary["dialect_confirmed"], advance))
 
     recs100, r100, _ = search("corpus size=100", make_body(page=1, size=100))
+    summary["row_keys"] = []
     if r100:
         pag = r100["pag"]
         total_pages = pag.get("totalPages")
         total_elems = pag.get("totalElements") or r100["total"]
         summary["totalElements"] = total_elems
         summary["totalPages"] = total_pages
+        summary["pagination"] = {k: v for k, v in pag.items()}
         summary["ceiling_workaround_needed"] = (
             isinstance(total_pages, int) and total_pages > 100)
         row_keys = sorted(recs100[0].keys()) if recs100 else []
         summary["row_keys"] = row_keys
-        out("  corpus: totalElements=%s totalPages=%s row-keys=%s"
-            % (total_elems, total_pages, ",".join(row_keys)[:200]))
+        out("  corpus: totalElements=%s totalPages=%s pagination=%s"
+            % (total_elems, total_pages,
+               json.dumps(pag, sort_keys=True)[:300]))
+        out("  row-keys (%d): %s" % (len(row_keys), ",".join(row_keys)))
         out("  ceiling: pages>100 (10k summaries, ctrdata #59): "
             "workaround-needed=%s"
             % summary["ceiling_workaround_needed"])
         if recs100:
+            first = recs100[0]
+            out("  first row: ct=%s decisionDate=%r lastUpdated=%r "
+                "ctStatus=%r" % (first.get("ctNumber"),
+                                 first.get("decisionDate"),
+                                 first.get("lastUpdated"),
+                                 first.get("ctStatus")))
             dump("search_row_1.json",
-                 json.dumps(recs100[0], indent=2, ensure_ascii=False))
+                 json.dumps(first, indent=2, ensure_ascii=False))
     else:
         summary["totalElements"] = None
         summary["totalPages"] = None
@@ -366,31 +392,45 @@ def run_probe(transport, base_url, samples_dir, sleep_s=SLEEP_S, out=print):
     out("  VERDICT mg cohort: containAll %r total=%s"
         % (MG_TERM, summary["mg_total"]))
 
-    # 6. sort support (lastUpdated vs decisionDate fingerprints)
+    # 6. sort support - three probes (round 2's echo was ambiguous)
     recslu, rlu, _ = search(
-        "sort lastUpdated",
+        "sort lastUpdated DESC",
         make_body(size=3, sort_property="lastUpdated"))
-    if rlu is not None and r1 is not None:
-        lu_supported = rlu["fp"] not in ("-", r1["fp"])
-    else:
-        lu_supported = None
-    summary["lastUpdated_sort_differs"] = lu_supported
-    out("  VERDICT sort lastUpdated: first-record differs=%s (recency "
-        "watermark %s)" % (lu_supported,
-                           "EXISTS" if lu_supported else "absent/echoed"))
+    recsasc, rasc, _ = search(
+        "sort decisionDate ASC",
+        make_body(size=3, direction="ASC"))
+    reclua, rlua, _ = search(
+        "sort lastUpdated ASC",
+        make_body(size=3, sort_property="lastUpdated", direction="ASC"))
+    desc_differs = (rlu is not None and r1 is not None
+                    and rlu["fp"] not in ("-", r1["fp"]))
+    direction_works = (rasc is not None and r1 is not None
+                       and rasc["fp"] not in ("-", r1["fp"]))
+    prop_works_asc = (rlua is not None and rasc is not None
+                      and rlua["fp"] not in ("-", rasc["fp"]))
+    lu_supported = bool(desc_differs or prop_works_asc)
+    summary["lastUpdated_sort_differs"] = desc_differs
+    summary["direction_sort_works"] = direction_works
+    summary["rows_carry_lastUpdated"] = "lastUpdated" in summary["row_keys"]
+    out("  VERDICT sort: direction honored=%s; lastUpdated property "
+        "honored=%s (desc differs=%s, asc differs=%s); rows carry "
+        "lastUpdated field=%s (the per-record watermark)"
+        % (direction_works, lu_supported, desc_differs, prop_works_asc,
+           summary["rows_carry_lastUpdated"]))
 
-    # 4. RSS change window
-    rss_url = base_url.rsplit("/", 1)[0] + RSS_PATH
+    # 4. RSS change window (api_root: NEVER double /ctis-public-api)
+    rss_url = api_root(base_url) + RSS_PATH
     t0 = time.perf_counter()
     status, ctype, raw = transport.get(rss_url)
     dt = time.perf_counter() - t0
     kind, obj, note = classify_body(raw, ctype)
-    if kind == "html-shell" or kind == "non-json":
-        # RSS is XML, so the JSON classifier's non-json bucket is the
-        # expected live path only if the body is NOT XML; parse here:
+    census = None
+    if kind not in ("json",):  # RSS is XML: classify lands non-json/shell
         census, rnote = parse_rss(raw)
         if census is None:
-            out("  [rss] status=%d %s %.2fs" % (status, rnote, dt))
+            out("  [rss] status=%d %s %.2fs head=%r"
+                % (status, rnote, dt, raw[:300]))
+            dump("rss_raw.xml", raw.decode("utf-8", "replace"))
             summary["rss_items"] = None
         else:
             summary["rss_items"] = census["items"]
@@ -408,7 +448,7 @@ def run_probe(transport, base_url, samples_dir, sleep_s=SLEEP_S, out=print):
             % (status, note, dt))
     time.sleep(sleep_s)
 
-    # 5. retrieve one trial
+    # 5. retrieve one trial (api_root: NEVER double /ctis-public-api)
     first_ct = None
     if recs100 and isinstance(recs100[0], dict):
         first_ct = recs100[0].get("ctNumber")
@@ -417,8 +457,7 @@ def run_probe(transport, base_url, samples_dir, sleep_s=SLEEP_S, out=print):
         out("  [retrieve] skipped: no ctNumber from the size-100 page")
         summary["retrieve"] = None
     else:
-        rurl = (base_url.rsplit("/", 1)[0]
-                + "/ctis-public-api/retrieve/%s" % first_ct)
+        rurl = api_root(base_url) + "/retrieve/%s" % first_ct
         t0 = time.perf_counter()
         status, ctype, raw = transport.get(rurl)
         dt = time.perf_counter() - t0
@@ -448,7 +487,7 @@ def run_probe(transport, base_url, samples_dir, sleep_s=SLEEP_S, out=print):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(
-        description="EU CTIS public search API probe round 2 (item 16 leg 2)")
+        description="EU CTIS public search API probe round 2b (item 16 leg 2)")
     ap.add_argument("--base-url", default=DEFAULT_SEARCH_URL,
                     help="the search endpoint (rehearsal: a local stub)")
     ap.add_argument("--samples-dir", default="ctis_samples",
@@ -457,7 +496,7 @@ def main(argv=None):
                     help="politeness sleep between requests (default %.1fs)"
                          % SLEEP_S)
     args = ap.parse_args(argv)
-    print("CTIS probe2 endpoint=%s" % args.base_url)
+    print("CTIS probe2b endpoint=%s" % args.base_url)
     summary = run_probe(UrllibTransport(), args.base_url,
                         args.samples_dir, sleep_s=args.sleep)
     # crawl projection off measured numbers only
@@ -467,7 +506,7 @@ def main(argv=None):
               "(~0.27s/trial ctrdata pace => %.1f h, live retrieve "
               "latency above is the honest rate)"
               % (tp, te, te * 0.27 / 3600.0))
-    print("CTIS probe2 done")
+    print("CTIS probe2b done")
     return 0
 
 
