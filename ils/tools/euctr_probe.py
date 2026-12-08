@@ -60,12 +60,18 @@ THE MEASUREMENTS (the leg-3 loader session's ground truth):
      roster tokens, mean member-states-per-trial (the protocol-record
      fan-out), distinct member states seen, unparsable rosters counted
      + dumped (census, never a gate).
+  3b. DEEP PAGE - one request at the computed last summary page of
+     the corpus: a real text page means paging survives to the end
+     (the CTIS ASC-flip-past-page-100 class is absent); a shell or
+     empty body is the baseline-chunking alarm, printed as a shape.
   4. PROTOCOL SHAPE - one member-state protocol (first code of the
      first roster) and one "3rd" record if present: body class, size,
      head - text vs XML decided by bytes. Codes are VALIDATED before
      any URL is built; a value that fails validation is dumped and
      skipped, never URL'd.
-  5. RESULTS SHAPE - the zip magic + entry names for an MG trial, AND
+  5. RESULTS SHAPE - the zip magic + ENTRY NAMES (printed, and the zip
+     itself dumped as binary sample evidence - the round-2 print gap:
+     entry names lived only in the return dict) for an MG trial, AND
      the no-results response shape for a second trial (absence is a
      shape, never an error).
   6. RSS WINDOW - the bydates feed: item count, eudract-number census
@@ -443,6 +449,32 @@ def run_probe(transport, base_url, samples_dir, sleep_s=SLEEP_S,
             out("      eud=%s roster_raw=%r" % (eud, raw_cty))
             dump("roster_%s.raw.txt" % eud, raw_cty)
 
+    # -- 3b. DEEP PAGE: does paging survive to the corpus end? One
+    # request at the computed last summary page - the CTIS
+    # ASC-flip-past-page-100 class. An HTML shell or empty body here
+    # is the chunking alarm for the baseline design (a shape, printed).
+    deep_page = (-(-corpus_total // 20)) if corpus_total else None
+    if deep_page:
+        durl = url(SUMMARY_PATH, query="", page=deep_page,
+                   mode="current_page")
+        status, ctype, raw, kind, note, _ = fetch(
+            "summary-deep p%d" % deep_page, durl)
+        dtext = raw.decode("utf-8", "replace")
+        texts.append(dtext)
+        dump("summary_deep_p%d.txt" % deep_page, dtext)
+        dpairs, danom = extract_pairs(dtext)
+        summary["summary_deep"] = {
+            "page": deep_page, "status": status, "kind": kind,
+            "pairs": len(dpairs),
+            "trials": len(set(p[0] for p in dpairs)) if dpairs else 0,
+            "anomalies": danom}
+        out("  VERDICT deep page: corpus summary page %d => %s %d pairs "
+            "%d trials anomalies=%d (a real last page means paging "
+            "survives to the end - the ASC-flip class is absent; a shell "
+            "or empty body is the baseline-chunking alarm)"
+            % (deep_page, kind, len(dpairs),
+               summary["summary_deep"]["trials"], danom))
+
     # -- 4. protocol downloads: one member state (first code of the
     # first roster that has one) + one "3rd" if any roster carries it.
     # Every code is VALIDATED before a URL is built - the Dec 8 crash
@@ -500,12 +532,19 @@ def run_probe(transport, base_url, samples_dir, sleep_s=SLEEP_S,
                     shape["entries"] = z.namelist()[:12]
             except zipfile.BadZipFile:
                 shape["kind"] = "bad-zip"
+            dump("results_%s.zip" % eud, raw)
         else:
             shape["head"] = raw[:120].decode("utf-8", "replace")
             dump("results_%s.absent.txt" % eud,
                  raw.decode("utf-8", "replace"))
         texts.append(raw.decode("utf-8", "replace"))
         results_shapes.append(shape)
+    for shape in results_shapes:
+        out("  VERDICT results %s: status=%d %s %d bytes entries=%s%s"
+            % (shape["eudract"], shape["status"], shape["kind"],
+               shape["bytes"], shape["entries"],
+               "" if shape["entries"] is not None else
+               " head=%r" % shape.get("head", "")))
     summary["results_shapes"] = results_shapes
 
     # -- 6. RSS change window (all-trials + MG)
@@ -583,10 +622,15 @@ def main(argv=None, transport=None):
               "(recorded in the run's evidence; never for a load)")
     os.makedirs(args.samples_dir, exist_ok=True)
 
-    def dump_file(name, text):
-        with open(os.path.join(args.samples_dir, name), "w",
-                  encoding="utf-8") as f:
-            f.write(text)
+    def dump_file(name, data):
+        # binary-safe: results zips are dumped as bytes (round 3)
+        if isinstance(data, (bytes, bytearray)):
+            with open(os.path.join(args.samples_dir, name), "wb") as f:
+                f.write(data)
+        else:
+            with open(os.path.join(args.samples_dir, name), "w",
+                      encoding="utf-8") as f:
+                f.write(data)
 
     print("EUCTR probe base=%s" % args.base_url)
     summary = run_probe(transport if transport is not None
