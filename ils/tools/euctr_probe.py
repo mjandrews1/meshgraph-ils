@@ -11,15 +11,26 @@ portal by default. The decoded dialect:
 
   SEARCH     GET /ctr-search/search?query=<terms>          HTML page;
              total parsed from "Trials with a EudraCT protocol (N,NNN)";
-             paging FIXED at 20 trials per page.
+             paging FIXED at 20 trials per page. MEASURED LIVE Dec 8
+             2026: the empty query (?query=) is the all-trials form;
+             the bare no-param page and query=* return resultless
+             shells with NO total line (star is not a wildcard here).
   SUMMARY    GET /ctr-search/rest/download/summary?query=<terms>&page=N
              &mode=current_page                             text file per
-             results page; lines "EudraCT Number: YYYY-NNNNNN-CC" paired
-             with "Trial protocol: <Country|Outside EU/EEA>".
+             results page; "EudraCT Number: YYYY-NNNNNN-CC" lines pair
+             with "Trial protocol:" lines. MEASURED LIVE Dec 8 2026
+             (the crash that found this): the "Trial protocol:" line
+             carries the MEMBER-STATE ROSTER with per-state statuses,
+             "NL(Completed) CZ(Completed) ..." - ONE LINE PER TRIAL,
+             so protocol records = roster tokens (a trial's member
+             states), never pair counts; "Outside EU/EEA" maps to 3rd.
   PROTOCOL   GET /ctr-search/rest/download/trial/<YYYY-NNNNNN-CC>/<CC>
              plain-text protocol per trial PER MEMBER STATE (and "3rd"
-             lowercase for outside EU/EEA) - one record per country, the
-             euctrprotocolsall shape; ctrdata converts text, not XML.
+             lowercase for outside EU/EEA) - one record per country,
+             the euctrprotocolsall shape; ctrdata converts text, not
+             XML. <CC> is ONE two-letter code: a roster-shaped value in
+             this slot is a parse failure, never a URL (the Dec 8
+             InvalidURL crash is the pinned case).
   RESULTS    GET /ctr-search/rest/download/result/zip/xml/<YYYY-NNNNNN-CC>
              a zip carrying <...> Results.xml (version suffix /1, /2,
              latest without) - trial-level results, ONE version per trial
@@ -45,10 +56,15 @@ THE MEASUREMENTS (the leg-3 loader session's ground truth):
      a broken ladder step cannot win by being first).
   2. MG COHORT - query="myasthenia gravis" total + rows on its page.
   3. SUMMARY SHAPE - page 1 of the MG query: body class, byte size,
-     (eudract, country) pair census incl. the "Outside EU/EEA"->3rd and
-     "(GB - no longer in EU/EEA)" mappings, records-per-trial.
-  4. PROTOCOL SHAPE - one member-state protocol and one "3rd" record if
-     present: body class, size, head - text vs XML decided by bytes.
+     (eudract, member-state-roster) pair census: codes parsed off the
+     roster tokens, mean member-states-per-trial (the protocol-record
+     fan-out), distinct member states seen, unparsable rosters counted
+     + dumped (census, never a gate).
+  4. PROTOCOL SHAPE - one member-state protocol (first code of the
+     first roster) and one "3rd" record if present: body class, size,
+     head - text vs XML decided by bytes. Codes are VALIDATED before
+     any URL is built; a value that fails validation is dumped and
+     skipped, never URL'd.
   5. RESULTS SHAPE - the zip magic + entry names for an MG trial, AND
      the no-results response shape for a second trial (absence is a
      shape, never an error).
@@ -59,7 +75,8 @@ THE MEASUREMENTS (the leg-3 loader session's ground truth):
      and again bare: same status/bytes or not, printed.
   8. PROJECTIONS - full-corpus and MG-only crawl projections off the
      measured latencies ONLY (pages = total/20, protocol records =
-     total x records-per-trial, hours at the measured per-request cost).
+     total x mean member-states-per-trial, hours at the measured
+     per-request cost).
   9. LEGAL + ROBOTS - /robots.txt fetched and dumped (the portal's own
      pages carry the legal notice; the loader session reads the terms
      off the fetched bytes).
@@ -72,10 +89,14 @@ every body is classified, the status code is never trusted; a parse
 failure dumps the RAW bytes for byte-level diagnosis (the round-2b
 lesson); absence (no results, empty feed) is a measured shape, not an
 error; an SSL verification failure is LOUD by default (the ctrdata
-issue-19 class) - --insecure exists but prints a warning when used.
+issue-19 class) - --insecure exists but prints a warning when used;
+a multi-value roster NEVER reaches a URL slot (the Dec 8 InvalidURL
+crash: http.client refused the control characters, loud and correct -
+the extraction was the bug, and the fix is parse-then-validate).
 
 Sandbox rehearsal: the stub matches paths EXACTLY (an unmatched path
-raises) - the round-2b exact-path lesson is pinned by the tests.
+raises) - the round-2b exact-path lesson is pinned by the tests, and
+the fixtures carry the LIVE roster shape measured Dec 8 2026.
 """
 import argparse
 import http.cookiejar
@@ -95,7 +116,7 @@ SUMMARY_PATH = "/ctr-search/rest/download/summary"
 TRIAL_PATH = "/ctr-search/rest/download/trial"
 RESULTS_PATH = "/ctr-search/rest/download/result/zip/xml"
 RSS_PATH = "/ctr-search/rest/feed/bydates"
-USER_AGENT = ("meshgraph-ils-euctr-probe/1.0 "
+USER_AGENT = ("meshgraph-ils-euctr-probe/1.1 "
               "(research; contact via the clinicaltrialsregister.eu portal)")
 MG_TERM = "myasthenia gravis"
 SLEEP_S = 0.7
@@ -111,6 +132,14 @@ COUNT_FALLBACK_RE = re.compile(r"EudraCT protocol\D{0,60}?([0-9][0-9,.]{2,15})")
 PAIR_LINE_RE = re.compile(r"(EudraCT Number: .+|Trial protocol: .+)")
 RSS_LINK_RE = re.compile(r"eudract_number:([0-9]{4}-[0-9]{6}-[0-9]{2})")
 ZIP_MAGIC = b"PK\x03\x04"
+# MEASURED LIVE Dec 8 2026: the "Trial protocol:" line carries the
+# member-state roster as "XX(Status)" tokens - "NL(Completed) CZ(...)".
+MS_TOKEN_RE = re.compile(r"\b([A-Z]{2})\s*\(([^)]*)\)")
+# the ONLY shapes a protocol URL slot may carry: one two-letter member
+# state, or the outside-EU/EEA pseudo-code "3rd". Anything else is a
+# parse failure - dumped and skipped, never URL'd.
+CTY_CODE_RE = re.compile(r"^[A-Z]{2}$")
+CTY_3RD = "3rd"
 
 
 # ------------------------------------------------------------- transport
@@ -197,11 +226,42 @@ def extract_total(page_text):
     return None, "no total line found on the page"
 
 
+def parse_member_states(value):
+    """(codes, raw). The live "Trial protocol:" line carries the
+    member-state roster with per-state statuses - "NL(Completed)
+    CZ(Completed) ..." - one line per trial (measured Dec 8 2026; the
+    InvalidURL crash is what found it). codes = ordered distinct
+    member-state codes off the roster tokens; "Outside EU/EEA" maps to
+    ["3rd"]. An unparsable value returns ([], value) - the caller
+    counts and dumps it, and NEVER builds a URL from it."""
+    v = value.replace("(GB - no longer in EU/EEA)", "").strip()
+    if v == "Outside EU/EEA":
+        return [CTY_3RD], value
+    codes, seen = [], set()
+    for code, _status in MS_TOKEN_RE.findall(v):
+        if code not in seen:
+            seen.add(code)
+            codes.append(code)
+    if not codes and "Outside EU/EEA" in value:
+        return [CTY_3RD], value
+    return codes, value
+
+
+def valid_code(code):
+    """A protocol URL slot takes exactly one two-letter member-state
+    code, or "3rd" - anything else is a parse failure (the Dec 8 crash
+    pinned: a roster value reached the URL builder and http.client
+    refused it; loud was correct, the gate makes it clean too)."""
+    return bool(CTY_CODE_RE.match(code)) or code == CTY_3RD
+
+
 def extract_pairs(summary_text):
-    """([(eudract, country), ...], anomalies) off a summary download -
-    the ctrdata pairing: "EudraCT Number:" lines alternate with "Trial
-    protocol:" lines. A break in alternation is counted and resynced,
-    never silently dropped."""
+    """([(eudract, codes, raw_roster), ...], anomalies) off a summary
+    download - the ctrdata pairing: "EudraCT Number:" lines alternate
+    with "Trial protocol:" lines. The roster is parsed to member-state
+    codes by parse_member_states; a break in alternation is counted and
+    resynced, an unparsable roster is kept with codes=[] and counted in
+    the anomalies of the CALLER's census - never silently dropped."""
     lines = [ln.strip() for ln in
              PAIR_LINE_RE.findall(summary_text) if ln.strip()]
     pairs, anomalies, i = [], 0, 0
@@ -212,11 +272,9 @@ def extract_pairs(summary_text):
             eud_m = EUDRACT_RE.search(lines[i])
             eud = eud_m.group(0) if eud_m else \
                 lines[i].split(":", 1)[1].strip()
-            cty = lines[i + 1].split("Trial protocol:", 1)[1].strip()
-            cty = cty.replace("(GB - no longer in EU/EEA)", "").strip()
-            if cty == "Outside EU/EEA":
-                cty = "3rd"
-            pairs.append((eud, cty))
+            raw_cty = lines[i + 1].split("Trial protocol:", 1)[1].strip()
+            codes, raw = parse_member_states(raw_cty)
+            pairs.append((eud, codes, raw))
             i += 2
         else:
             anomalies += 1
@@ -362,36 +420,70 @@ def run_probe(transport, base_url, samples_dir, sleep_s=SLEEP_S,
     summary["summary_kind"] = kind
     pairs, anomalies = extract_pairs(stext)
     trials_on_page = len(set(p[0] for p in pairs)) if pairs else 0
-    recs_per_trial = (round(len(pairs) / float(trials_on_page), 2)
+    ms_total = sum(len(p[1]) for p in pairs)
+    recs_per_trial = (round(ms_total / float(trials_on_page), 2)
                       if trials_on_page else None)
+    unparsed = [p for p in pairs if not p[1]]
+    ms_seen = sorted(set(c for p in pairs for c in p[1]))
     summary["summary_pairs"] = len(pairs)
     summary["summary_anomalies"] = anomalies
     summary["summary_trials_on_page"] = trials_on_page
     summary["records_per_trial"] = recs_per_trial
+    summary["member_states_seen"] = ms_seen
+    summary["roster_unparsed"] = len(unparsed)
     out("  VERDICT summary: %s pairs=%d trials=%d anomalies=%s "
-        "recs/trial=%s" % (kind, len(pairs), trials_on_page, anomalies,
-                           recs_per_trial))
+        "mean-MS/trial=%s distinct-MS=%d unparsed-rosters=%d"
+        % (kind, len(pairs), trials_on_page, anomalies, recs_per_trial,
+           len(ms_seen), len(unparsed)))
+    if unparsed:
+        out("    NOTE: %d 'Trial protocol:' lines parsed to NO codes - "
+            "raw values dumped (census, never a gate; no URL is ever "
+            "built from an unparsed value)" % len(unparsed))
+        for eud, _codes, raw_cty in unparsed[:3]:
+            out("      eud=%s roster_raw=%r" % (eud, raw_cty))
+            dump("roster_%s.raw.txt" % eud, raw_cty)
 
-    # -- 4. protocol downloads (one member state + one 3rd if present)
-    protocol_shapes, fetched_cc = [], set()
-    for eud, cty in pairs[:8]:
-        if cty in fetched_cc or len(protocol_shapes) >= 2:
+    # -- 4. protocol downloads: one member state (first code of the
+    # first roster that has one) + one "3rd" if any roster carries it.
+    # Every code is VALIDATED before a URL is built - the Dec 8 crash
+    # class (a roster value in a URL slot) is structurally impossible.
+    protocol_targets, have_ms, have_3rd = [], False, False
+    for eud, codes, _raw in pairs:
+        for code in codes:
+            if code == CTY_3RD:
+                if not have_3rd:
+                    protocol_targets.append((eud, code))
+                    have_3rd = True
+            elif not have_ms:
+                protocol_targets.append((eud, code))
+                have_ms = True
+        if have_ms and have_3rd:
             break
-        fetched_cc.add(cty)
-        purl = url("%s/%s/%s" % (TRIAL_PATH, eud, cty))
+    if not protocol_targets:
+        out("  SHAPE-FAIL: no member-state codes parsed from any "
+            "'Trial protocol:' line - no protocol URL built (a URL is "
+            "never built from an unparsed value); raw rosters above")
+    protocol_shapes = []
+    for eud, code in protocol_targets:
+        if not valid_code(code):
+            out("  SHAPE-FAIL: protocol code %r failed validation - "
+                "dumped and skipped, never URL'd" % code)
+            dump("bad_code_%s.txt" % eud, str(code))
+            continue
+        purl = url("%s/%s/%s" % (TRIAL_PATH, eud, code))
         status, ctype, raw, kind, note, dt = fetch(
-            "protocol %s/%s" % (eud, cty), purl)
+            "protocol %s/%s" % (eud, code), purl)
         ptext = raw.decode("utf-8", "replace")
         texts.append(ptext)
-        dump("protocol_%s_%s.txt" % (eud, cty), ptext)
-        protocol_shapes.append({"eudract": eud, "country": cty,
+        dump("protocol_%s_%s.txt" % (eud, code), ptext)
+        protocol_shapes.append({"eudract": eud, "country": code,
                                 "status": status, "kind": kind,
                                 "bytes": len(raw)})
     summary["protocol_shapes"] = protocol_shapes
 
     # -- 5. results zip: present + absent shapes (two distinct trials)
     first_euds = []
-    for eud, _ in pairs:
+    for eud, _codes, _raw in pairs:
         if eud not in first_euds:
             first_euds.append(eud)
         if len(first_euds) == 2:
@@ -515,7 +607,7 @@ def main(argv=None, transport=None):
         pages = -(-ct // 20)
         records = int(ct * rpt) if rpt else None
         print("  projection FULL corpus: summary pages=%d; protocol "
-              "records=%s (total x recs/trial); summary leg %.1f h at "
+              "records=%s (total x mean-MS/trial); summary leg %.1f h at "
               "measured %.2fs+%.1fs/page; protocol leg %s h at measured "
               "%.2fs/record"
               % (pages, records,
@@ -526,8 +618,10 @@ def main(argv=None, transport=None):
                  else "unknown",
                  proto_s if proto_s is not None else 0))
     if mg:
-        print("  projection MG cohort: %d trials => %d summary pages"
-              % (mg, -(-mg // 20)))
+        print("  projection MG cohort: %d trials => %d summary pages, "
+              "~%s protocol records (trials x mean-MS/trial)"
+              % (mg, -(-mg // 20),
+                 int(mg * rpt) if rpt else "unknown"))
     print("EUCTR probe done")
     return 0
 
