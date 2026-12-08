@@ -141,6 +141,16 @@ SLEEP_S = 0.5
 TIMEOUT_S = 30
 SPLIT_AT = 1000000
 PROGRESS_EVERY = 100
+
+
+def _out(s, flush=True):
+    """Journal-honest print: journald pipes are block-buffered, so
+    unflushed prints sit invisible for hours (the full-fetch lesson,
+    measured live Dec 8: PROGRESS_EVERY=100 meant ~3.4h of journal
+    silence before the first buffer flush)."""
+    print(s, flush=flush)
+
+
 CTNUM_RE = re.compile(r"^\d{4}-\d{4,8}-\d{1,3}-\d{2}(-\d{2})?$")
 DMY_RE = re.compile(r"^\d{2}/\d{2}/\d{4}$")
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
@@ -369,7 +379,7 @@ def _sha256_file(path):
     return h.hexdigest()
 
 
-def cmd_fetch(args, transport, out=print):
+def cmd_fetch(args, transport, out=_out):
     """The network crawl -> staged JSONL. Returns the stats dict."""
     t0 = time.perf_counter()
     jsonl = args.jsonl
@@ -571,7 +581,7 @@ def _attr(ydb, ct, name, value, c):
     c["attr_unchanged"] = c.get("attr_unchanged", 0) + w["unchanged"]
 
 
-def cmd_load(args, ydb, out=print):
+def cmd_load(args, ydb, out=_out):
     """The engine load off the staged JSONL. Returns the census dict."""
     if ydb is None:
         ydb = engine_access.ensure_ydb_env()
