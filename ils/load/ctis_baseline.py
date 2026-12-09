@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-r"""ctis_baseline.py - EU CTIS API-crawl baseline, fetch + load (queue
-item 16 leg 2; the two-mode tool for the first crawl-pattern source in
-the program; stdlib-only network leg, measured-not-assumed throughout).
+r"""ctis_baseline.py - EU CTIS API-crawl baseline, fetch + refresh +
+load (queue item 16 leg 2 + the issue-3 refresh leg; the crawl-pattern
+source in the program; stdlib-only network leg,
+measured-not-assumed throughout).
 
 AUTHORING GROUND TRUTH (all measured live Dec 7-8 2026, probe 2b + the
 one-liner pastes; NOTHING here is assumed off the grounding - the
@@ -43,7 +44,7 @@ trusted-source-gate doctrine):
   TRAPS    a sibling path serves the Angular HTML shell with 200 - every
            body is classified, the status code is never trusted.
 
-THE TWO MODES (the ctgov staged-zip discipline, adapted: CTIS ships no
+THE THREE MODES (the ctgov staged-zip discipline, adapted: CTIS ships no
 bulk file, so the FETCH stage plays the acquisition role Mark's manual
 zip staging played):
   fetch   the network crawl -> a JSONL staging file, one line per
@@ -59,12 +60,26 @@ zip staging played):
           honest projection ~12,980 x (0.70s + 0.5s) ~ 4.3h; --sleep 0
           is the measured-latency floor ~2.5h). A sidecar .meta.json
           carries the walk/retrieve census (the provenance trail).
+  refresh the weekly walk-compare (issue 3, the scheduled-refresh
+          leg): re-walk the corpus (the SAME walk, shared code), diff
+          each row's lastUpdated watermark against the staged line,
+          retrieve only NEW + CHANGED trials, rewrite the staged JSONL
+          IN PLACE (changed lines replaced, new appended - the file
+          keeps one line per trial), update the sidecar (mode=refresh,
+          new/changed/disappeared census). The WALK is the change
+          enumerator, not the RSS feed (the RSS 7-day dump measured
+          exactly 1024 items - cap coincidence open; the walk has no
+          cap, no second dialect, catches new trials natively).
+          Disappeared trials are censused + WARNed and KEPT (deletion
+          is a ruling, never a silent drop). Load after refresh is a
+          plain full re-run (skip-unchanged gates make it near-no-op);
+          release derives from the sidecar's refresh date.
   load    the engine load, OFFLINE off the staged JSONL: sha256 is
           computed streaming and recorded in ^load("ctis",
           "jsonl_sha256") as the run's provenance anchor (the ctgov
           zip-sha discipline); release derives from the sidecar's
-          fetch date (--release overrides; neither aborts - the
-          version-in-force binding requirement).
+          refresh date, else fetch date (--release overrides; neither
+          aborts - the version-in-force binding requirement).
   all     fetch then load in one process (convenience; the handoff
           recommends fetch, verify, load).
 
@@ -390,21 +405,12 @@ def _sha256_file(path):
     return h.hexdigest()
 
 
-def cmd_fetch(args, transport, out=_out):
-    """The network crawl -> staged JSONL. Returns the stats dict."""
-    t0 = time.perf_counter()
-    jsonl = args.jsonl
-    parent = os.path.dirname(os.path.abspath(jsonl))
-    if parent:
-        os.makedirs(parent, exist_ok=True)
-    staged, torn = _scan_staged(jsonl)
-    started_utc = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
-    out("CTIS fetch jsonl=%s resume: %d staged, torn-tail=%d"
-        % (jsonl, len(staged), torn))
-
+def _walk_corpus(args, transport, out, stats):
+    """The DESC 1..100 + ASC-flip page walk until the distinct census
+    covers totalRecords (fetch and refresh share this; the prints and
+    the stats keys are the fetch contract, unchanged). Returns the
+    ctNumber -> row dict in walk order."""
     rows = {}          # ctNumber -> row, insertion order = walk order
-    stats = {"walk": {}, "jsonl": jsonl, "staged_before": len(staged),
-             "torn": torn}
 
     def search_page(page, direction):
         body = make_body(page, direction)
@@ -501,6 +507,24 @@ def cmd_fetch(args, transport, out=_out):
             "re-run (resume skips staged) or pass --allow-gap to "
             "proceed with the gap census printed"
             % (len(rows), total_records))
+    return rows
+
+
+def cmd_fetch(args, transport, out=_out):
+    """The network crawl -> staged JSONL. Returns the stats dict."""
+    t0 = time.perf_counter()
+    jsonl = args.jsonl
+    parent = os.path.dirname(os.path.abspath(jsonl))
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+    staged, torn = _scan_staged(jsonl)
+    started_utc = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    out("CTIS fetch jsonl=%s resume: %d staged, torn-tail=%d"
+        % (jsonl, len(staged), torn))
+
+    stats = {"walk": {}, "jsonl": jsonl, "staged_before": len(staged),
+             "torn": torn}
+    rows = _walk_corpus(args, transport, out, stats)
 
     # -- retrieves
     todo = [ct for ct in rows if ct not in staged]
@@ -551,8 +575,8 @@ def cmd_fetch(args, transport, out=_out):
             "fetch_finished_utc": finished_utc,
             "search_url": args.search_url,
             "api_root": root,
-            "totalRecords": total_records,
-            "totalPages": total_pages,
+            "totalRecords": stats["totalRecords"],
+            "totalPages": stats["totalPages"],
             "walk": stats["walk"],
             "staged_before": len(staged),
             "retrieved": fetched, "not_found": not_found,
@@ -575,8 +599,228 @@ def cmd_fetch(args, transport, out=_out):
     out("  staged jsonl: %s (%d bytes) sha256=%s"
         % (jsonl, size_bytes, sha))
     out("  fetch elapsed %.1fs (walk %d+%d pages, %d retrieves)"
-        % (elapsed, desc_pages, asc_pages, fetched))
+        % (elapsed, stats["walk"]["desc_pages"],
+           stats["walk"]["asc_pages"], fetched))
     out("CTIS fetch done")
+    return stats
+
+
+# ----------------------------------------------------------- refresh mode
+def _scan_staged_wm(jsonl_path):
+    """(index, torn_count): the refresh scan - ctNumber -> the staged
+    row's lastUpdated watermark. Same torn-tail and corruption
+    contract as _scan_staged (the tail is truncated in place; a
+    mid-file parse failure aborts loud)."""
+    index, torn = {}, 0
+    if not os.path.exists(jsonl_path):
+        return index, torn
+    offset = 0
+    good_offset = 0
+    with open(jsonl_path, "rb") as f:
+        for raw in f:
+            if not raw.endswith(b"\n"):
+                torn += 1
+                break
+            try:
+                obj = json.loads(raw.decode("utf-8"))
+            except (ValueError, UnicodeDecodeError):
+                raise RuntimeError(
+                    "corrupt staged JSONL (mid-file parse failure at "
+                    "offset %d, trusted staged file, aborting): %s"
+                    % (offset, jsonl_path))
+            if (not isinstance(obj, dict)
+                    or not isinstance(obj.get("ctNumber"), str)):
+                raise RuntimeError(
+                    "corrupt staged JSONL line at offset %d (no "
+                    "ctNumber, aborting): %s" % (offset, jsonl_path))
+            row = obj.get("row")
+            wm = ""
+            if isinstance(row, dict):
+                wm = str(row.get("lastUpdated") or "")
+            index[obj["ctNumber"]] = wm
+            offset += len(raw)
+            good_offset = offset
+    if torn:
+        with open(jsonl_path, "rb+") as f:
+            f.truncate(good_offset)
+    return index, torn
+
+
+def cmd_refresh(args, transport, out=_out):
+    """The weekly walk-compare refresh (issue 3): re-walk the corpus,
+    diff each row's lastUpdated watermark against the staged line,
+    retrieve only NEW + CHANGED trials, then rewrite the staged JSONL
+    in place (changed lines replaced, new lines appended) so the file
+    keeps its one-line-per-trial shape and the load stays a plain
+    full re-run under the skip-unchanged gates. Returns the stats
+    dict.
+
+    DESIGN (the enumerator decision, recorded): the walk is the
+    change enumerator, NOT the RSS feed - the RSS 7-day feed measured
+    exactly 1024 items (the cap coincidence stays open until a week
+    reads != 1024), the walk has no cap, needs no second endpoint
+    dialect, and catches new trials natively; the lastUpdated DMY
+    watermark (proven clean corpus-wide at the Dec 9 full load) is
+    the per-row compare. Disappeared trials (staged but absent from
+    the walk) are censused + WARNed and KEPT - deletion is a ruling,
+    never a silent drop (the pubmed loader's only-SETs doctrine).
+    Weekly cost at the measured rates: ~130 walk pages + the changed
+    cohort retrieves (~1024/week measured off the RSS window).
+    """
+    t0 = time.perf_counter()
+    jsonl = args.jsonl
+    parent = os.path.dirname(os.path.abspath(jsonl))
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+    index, torn = _scan_staged_wm(jsonl)
+    started_utc = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    out("CTIS refresh jsonl=%s staged: %d torn-tail=%d"
+        % (jsonl, len(index), torn))
+
+    stats = {"walk": {}, "jsonl": jsonl, "staged_before": len(index),
+             "torn": torn}
+    rows = _walk_corpus(args, transport, out, stats)
+
+    new = [ct for ct in rows if ct not in index]
+    changed = [ct for ct in rows
+               if ct in index
+               and str(rows[ct].get("lastUpdated") or "") != index[ct]]
+    disappeared = sorted(ct for ct in index if ct not in rows)
+    unchanged = len(rows) - len(new) - len(changed)
+    stats["new"] = len(new)
+    stats["changed"] = len(changed)
+    stats["disappeared"] = len(disappeared)
+    stats["unchanged"] = unchanged
+    out("  refresh census: staged=%d walk=%d new=%d changed=%d "
+        "unchanged=%d disappeared=%d"
+        % (len(index), len(rows), len(new), len(changed),
+           unchanged, len(disappeared)))
+    if disappeared:
+        out("  WARNING: %d staged trials absent from the walk (KEPT "
+            "in the staged corpus; deletion is a ruling, never a "
+            "silent drop): %s%s"
+            % (len(disappeared), ", ".join(disappeared[:5]),
+               " ..." if len(disappeared) > 5 else ""))
+
+    todo = new + changed
+    stats["todo"] = len(todo)
+    retrieved = 0
+    not_found = 0
+    partial = False
+    root = api_root(args.search_url)
+    lines = {}
+    for ct in todo:
+        if args.max and retrieved >= args.max:
+            partial = True
+            break
+        status, ctype, raw = transport.get(
+            "%s/retrieve/%s" % (root, ct))
+        kind, obj, note = classify_body(raw, ctype)
+        if kind != "json":
+            raise RuntimeError(
+                "retrieve %s is not JSON (%s; the sibling-path "
+                "shell class - aborting loud)"
+                % (ct, note))
+        if not isinstance(obj, dict) or not obj.get("ctNumber"):
+            # the 200-with-{} trap: absence of ctNumber is the ONLY
+            # not-found signal - recorded, never an error
+            not_found += 1
+            obj = None
+        lines[ct] = _compact({"ctNumber": ct, "row": rows[ct],
+                              "retrieve": obj}) + "\n"
+        retrieved += 1
+        time.sleep(args.sleep)
+        if retrieved % PROGRESS_EVERY == 0:
+            el = time.perf_counter() - t0
+            out("  ... %d/%d retrieves, %.1f/s, %.0fs elapsed, "
+                "~%.0fs remaining"
+                % (retrieved, len(todo),
+                   retrieved / el if el else 0.0,
+                   el, (len(todo) - retrieved)
+                   * ((el / retrieved) if retrieved else 0.7)))
+    stats["retrieved"] = retrieved
+    stats["not_found"] = not_found
+    stats["partial"] = partial
+
+    # -- rewrite: changed lines replaced in place, new appended, atomic
+    if not os.path.exists(jsonl):
+        open(jsonl, "ab").close()
+    tmp = jsonl + ".refresh.tmp"
+    replaced = copied = appended = 0
+    with open(jsonl, "rb") as fin, open(tmp, "wb") as fout:
+        for raw in fin:
+            # every line ends with \n (the scan truncated a torn tail)
+            obj = json.loads(raw.decode("utf-8"))
+            ct = obj.get("ctNumber")
+            if ct in lines:
+                fout.write(lines[ct].encode("utf-8"))
+                replaced += 1
+            else:
+                fout.write(raw)
+                copied += 1
+        for ct in new:
+            if ct in lines:
+                fout.write(lines[ct].encode("utf-8"))
+                appended += 1
+    os.replace(tmp, jsonl)
+    stats["replaced"] = replaced
+    stats["copied"] = copied
+    stats["appended"] = appended
+    if partial:
+        out("  NOTE: --max capped this refresh at %d of %d retrieves "
+            "(partial: the un-retrieved remainder stays staged-old; "
+            "the next refresh catches it)"
+            % (retrieved, len(todo)))
+
+    finished_utc = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    stats["started_utc"] = started_utc
+    stats["finished_utc"] = finished_utc
+
+    meta_old = {}
+    if os.path.exists(jsonl + ".meta.json"):
+        with open(jsonl + ".meta.json", encoding="utf-8") as mf:
+            meta_old = json.load(mf)
+    meta = dict(meta_old)
+    meta.update({"mode": "refresh",
+                 "refresh_started_utc": started_utc,
+                 "refresh_finished_utc": finished_utc,
+                 "search_url": args.search_url,
+                 "api_root": root,
+                 "totalRecords": stats["totalRecords"],
+                 "totalPages": stats["totalPages"],
+                 "walk": stats["walk"],
+                 "staged_before": len(index),
+                 "refresh_new": len(new),
+                 "refresh_changed": len(changed),
+                 "refresh_disappeared": len(disappeared),
+                 "refresh_retrieved": retrieved,
+                 "refresh_not_found": not_found,
+                 "partial": partial, "torn_tail": torn,
+                 "politeness_sleep_s": args.sleep})
+    meta_path = jsonl + ".meta.json"
+    tmp = meta_path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as mf:
+        json.dump(meta, mf, indent=2, sort_keys=True)
+    os.replace(tmp, meta_path)
+
+    sha = _sha256_file(jsonl)
+    stats["sha256"] = sha
+    elapsed = time.perf_counter() - t0
+    stats["elapsed"] = elapsed
+    size_bytes = os.path.getsize(jsonl)
+    out("  refresh stats: staged-before=%d new=%d changed=%d "
+        "retrieved=%d not-found=%d partial=%s"
+        % (len(index), len(new), len(changed), retrieved, not_found,
+           partial))
+    out("  staged jsonl: %s (%d bytes) sha256=%s"
+        % (jsonl, size_bytes, sha))
+    out("  refresh elapsed %.1fs (walk %d+%d pages, %d retrieves)"
+        % (elapsed, stats["walk"]["desc_pages"],
+           stats["walk"]["asc_pages"], retrieved))
+    out("  LIVE EXPECTATIONS to verify: changed+new ~ the RSS window "
+        "class (1024/week measured); disappeared ~0; next load is a "
+        "plain full re-run under the skip-unchanged gates")
+    out("CTIS refresh done")
     return stats
 
 
@@ -602,14 +846,17 @@ def cmd_load(args, ydb, out=_out):
                          % jsonl)
     t0 = time.perf_counter()
 
-    # -- release: --release override, else the sidecar's fetch date
+    # -- release: --release override, else the sidecar's refresh date
+    # (a refresh rewrites the staged corpus, so its date is the
+    # version in force; pre-refresh sidecars keep the fetch date)
     release = args.release
     meta = None
     if os.path.exists(jsonl + ".meta.json"):
         with open(jsonl + ".meta.json", encoding="utf-8") as mf:
             meta = json.load(mf)
     if not release and meta:
-        release = (meta.get("fetch_started_utc") or "")[:10]
+        release = ((meta.get("refresh_started_utc")
+                    or meta.get("fetch_started_utc") or ""))[:10]
     if not DATE_RE.match(release or ""):
         raise SystemExit(
             "no usable release: no --release and %s (the version-in-"
@@ -855,6 +1102,18 @@ def main(argv=None, transport=None, ydb=None):
                          "(the gap census prints either way; default "
                          "aborts loud)")
 
+    pr = sub.add_parser("refresh", help="the weekly walk-compare "
+                        "refresh (issue 3)")
+    common(pr)
+    pr.add_argument("--sleep", type=float, default=SLEEP_S,
+                    help="politeness sleep per request (default %.1fs)"
+                    % SLEEP_S)
+    pr.add_argument("--max", type=int, default=0,
+                    help="cap retrieves this run (smoke); 0 = all")
+    pr.add_argument("--allow-gap", action="store_true",
+                    help="proceed when the walk cannot cover the "
+                         "corpus (same gate as fetch)")
+
     pl = sub.add_parser("load", help="the engine load off the JSONL")
     common(pl)
     pl.add_argument("--release", default="",
@@ -875,6 +1134,9 @@ def main(argv=None, transport=None, ydb=None):
     if args.cmd == "fetch":
         return cmd_fetch(args, transport if transport is not None
                          else UrllibTransport())
+    if args.cmd == "refresh":
+        return cmd_refresh(args, transport if transport is not None
+                           else UrllibTransport())
     if args.cmd == "load":
         return cmd_load(args, ydb)
     cmd_fetch(args, transport if transport is not None
