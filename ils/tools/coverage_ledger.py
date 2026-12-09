@@ -27,7 +27,7 @@ repo so every change to it rides a reviewed push):
                ctgov   (corpus-level)                          pending
                euctr   (corpus-level)                          pending
                mesh    (corpus-level)                          pending
-               rxn     (corpus-level)                          pending
+               rxnorm  (corpus-level)                          pending
   verdicts: OK           loaded/ran, scheduled, within cadence
             PENDING      loaded, refresh deliberately not yet
                          scheduled (the note carries the reason)
@@ -102,8 +102,8 @@ SCHEDULE = [
     ("mesh", None, "pending",
      "baseline complete; annual-release refresh design deferred",
      None),
-    ("rxn", None, "pending",
-     "baseline complete; refresh design deferred", None),
+    ("rxnorm", None, "pending",
+     "baseline complete; refresh design deferred (family rxnorm, fixed Dec 9 live)", None),
 ]
 
 ALARM_VERDICTS = ("MISSING", "STALE", "UNKNOWN")

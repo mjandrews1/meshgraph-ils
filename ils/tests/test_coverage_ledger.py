@@ -89,7 +89,7 @@ def test_ledger_clean_green():
     add_family(ydb, "marc")
     add_family(ydb, "ctgov")
     add_family(ydb, "mesh")
-    add_family(ydb, "rxn")
+    add_family(ydb, "rxnorm")
     ec, text = run(ydb)
     assert ec == 0, text
     assert "coverage ledger clean" in text
@@ -115,7 +115,7 @@ def test_unknown_family_alarms():
     add_family(ydb, "marc")
     add_family(ydb, "ctgov")
     add_family(ydb, "mesh")
-    add_family(ydb, "rxn")
+    add_family(ydb, "rxnorm")
     ydb.set("^load", ("preprints", "asof"), "1796900000")
     ec, text = run(ydb)
     assert ec == 1
@@ -133,7 +133,7 @@ def test_unknown_pubmed_term_alarms():
     add_family(ydb, "marc")
     add_family(ydb, "ctgov")
     add_family(ydb, "mesh")
-    add_family(ydb, "rxn")
+    add_family(ydb, "rxnorm")
     ec, text = run(ydb)
     assert ec == 1
     assert "gastroparesis" in text
@@ -146,7 +146,7 @@ def test_scheduled_family_missing_alarms():
     # no ctis / marc bookkeeping at all
     add_family(ydb, "ctgov")
     add_family(ydb, "mesh")
-    add_family(ydb, "rxn")
+    add_family(ydb, "rxnorm")
     ec, text = run(ydb)
     assert ec == 1
     assert "ctis" in text and "MISSING" in text
@@ -160,7 +160,7 @@ def test_scheduled_pubmed_term_missing_alarms():
     add_family(ydb, "marc")
     add_family(ydb, "ctgov")
     add_family(ydb, "mesh")
-    add_family(ydb, "rxn")
+    add_family(ydb, "rxnorm")
     ec, text = run(ydb)
     assert ec == 1
     assert "MISSING" in text
@@ -179,7 +179,7 @@ def test_flapping_term_leaf_never_read():
     add_family(ydb, "marc")
     add_family(ydb, "ctgov")
     add_family(ydb, "mesh")
-    add_family(ydb, "rxn")
+    add_family(ydb, "rxnorm")
     ec, text = run(ydb)
     assert ec == 0, text
     assert "coverage ledger clean" in text
@@ -201,7 +201,7 @@ def test_pending_not_loaded_is_not_an_alarm():
     assert ec == 0, text
     assert "NOT-LOADED" in text
     lines = text.splitlines()
-    for fam in ("ctgov", "mesh", "rxn", "euctr"):
+    for fam in ("ctgov", "mesh", "rxnorm", "euctr"):
         assert any(l.strip().startswith(fam) for l in lines), fam
     assert "coverage ledger clean" in text
 
@@ -217,7 +217,7 @@ def test_stale_evidence_alarms():
     add_family(ydb, "marc")
     add_family(ydb, "ctgov")
     add_family(ydb, "mesh")
-    add_family(ydb, "rxn")
+    add_family(ydb, "rxnorm")
     # one week + 100s past the evidence: everything reads STALE
     now = GREEN_NOW + 7 * 86400 + 100
     ec, text = run(ydb, now=now)
