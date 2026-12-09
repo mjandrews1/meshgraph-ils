@@ -554,3 +554,92 @@ def test_main_launcher_exit_code_contract():
     tail = src[src.rindex('if __name__ == "__main__":'):]
     assert "sys.exit" not in tail, tail
     assert "main()" in tail
+
+
+# --- transport retry budget (the Dec 8 full-fetch death, live-measured) ---
+
+class _Resp(object):
+    """Minimal urlopen target for _request tests (with-context shape)."""
+
+    def __init__(self, status=200, ctype="application/json", raw=b"ok"):
+        self.status = status
+        self.headers = {"Content-Type": ctype}
+        self._raw = raw
+
+    def read(self):
+        return self._raw
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+
+def test_request_transient_backoff_recovers_then_succeeds(monkeypatch):
+    """Two read-timeouts then success: the growing-backoff budget
+    absorbs a throttle blip instead of dying at attempt 2."""
+    tool = _tool()
+    calls = []
+    state = {"i": 0}
+
+    def fake_urlopen(req, timeout=None):
+        calls.append(timeout)
+        state["i"] += 1
+        if state["i"] <= 2:
+            raise OSError("The read operation timed out")
+        return _Resp()
+
+    sleeps = []
+    monkeypatch.setattr(tool.urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(tool.time, "sleep", lambda s: sleeps.append(s))
+    status, ctype, raw = tool._request("GET", "https://stub/retrieve/x")
+    assert (status, ctype, raw) == (200, "application/json", b"ok")
+    assert len(calls) == 3
+    assert calls[0] == tool.TIMEOUT_S  # the 30s read timeout preserved
+    assert sleeps == [2.0, 4.0]        # growing backoff, none after success
+
+
+def test_request_budget_exhausted_aborts_loud(monkeypatch):
+    """The loud-abort doctrine survives the bigger budget: when every
+    attempt times out, RuntimeError raises (never a silent skip), and
+    no backoff sleep is wasted after the FINAL attempt."""
+    tool = _tool()
+
+    def fake_urlopen(req, timeout=None):
+        raise OSError("The read operation timed out")
+
+    sleeps = []
+    monkeypatch.setattr(tool.urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(tool.time, "sleep", lambda s: sleeps.append(s))
+    try:
+        tool._request("GET", "https://stub/retrieve/x", attempts=3)
+        raise AssertionError("expected RuntimeError (loud abort)")
+    except RuntimeError as e:
+        assert "request failed after 3 attempts" in str(e)
+    assert sleeps == [2.0, 4.0]
+
+
+def test_request_live_crash_class_pinned(monkeypatch):
+    """The exact Dec 8 live signature: retrieve 2024-513250-30-00,
+    two socket read-timeouts at budget 2, RuntimeError with the URL
+    and the timeout text - pinned so neither the message class nor
+    the default budget can silently regress to the brittle form."""
+    tool = _tool()
+
+    def fake_urlopen(req, timeout=None):
+        raise OSError("The read operation timed out")
+
+    monkeypatch.setattr(tool.urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(tool.time, "sleep", lambda s: None)
+    try:
+        tool._request(
+            "GET",
+            "https://euclinicaltrials.eu/ctis-public-api/"
+            "retrieve/2024-513250-30-00", attempts=2)
+        raise AssertionError("expected RuntimeError (loud abort)")
+    except RuntimeError as e:
+        assert "request failed after 2 attempts" in str(e)
+        assert "2024-513250-30-00" in str(e)
+        assert "timed out" in str(e)
+    assert tool.RETRY_ATTEMPTS == 6 and tool.RETRY_BACKOFF_S == 2.0

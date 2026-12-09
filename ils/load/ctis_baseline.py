@@ -139,6 +139,8 @@ SIZE = 100            # measured live (probe 2b)
 DESC_PAGES_MAX = 100  # the 10k-summaries ceiling (ctrdata issue #59)
 SLEEP_S = 0.5
 TIMEOUT_S = 30
+RETRY_ATTEMPTS = 6     # transient budget: 1 try + 5 retries (Dec 8 lesson)
+RETRY_BACKOFF_S = 2.0  # growing backoff: 2,4,8,16,32s between attempts
 SPLIT_AT = 1000000
 PROGRESS_EVERY = 100
 
@@ -157,13 +159,21 @@ DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 
 # ------------------------------------------------------------- transport
-def _request(method, url, body=None, attempts=2):
+def _request(method, url, body=None, attempts=RETRY_ATTEMPTS):
     """One HTTP request; returns (status, ctype, raw). HTTP error
     statuses are RETURNED, never raised - a 400/403/500 is a
-    measurement, not a failure of the tool."""
+    measurement, not a failure of the tool. TRANSIENT failures (read
+    timeouts, connection resets) get a growing-backoff retry budget:
+    the Dec 8 full-fetch lesson, measured live - a read-timeout
+    double-failure at budget 2 killed a 3h run at 54.5% coverage
+    against a server that had slowed from 1.2s to ~5s per retrieve
+    (a throttle ramp), so the budget must outlast the slowdown; and
+    the abort STAYS LOUD when the budget is exhausted (a coverage gap
+    must never be silent - the staged-scan resume does the
+    recovery, never a quiet skip)."""
     data = json.dumps(body).encode("utf-8") if body is not None else None
     last_exc = None
-    for _ in range(attempts):
+    for i in range(attempts):
         req = urllib.request.Request(
             url, data=data, method=method,
             headers={"Content-Type": "application/json",
@@ -176,7 +186,8 @@ def _request(method, url, body=None, attempts=2):
             return e.code, e.headers.get("Content-Type", ""), e.read()
         except (urllib.error.URLError, OSError) as e:
             last_exc = e
-            time.sleep(1.0)
+            if i + 1 < attempts:
+                time.sleep(min(RETRY_BACKOFF_S * (2 ** i), 60.0))
     raise RuntimeError("request failed after %d attempts: %s (%s)"
                         % (attempts, url, last_exc))
 
