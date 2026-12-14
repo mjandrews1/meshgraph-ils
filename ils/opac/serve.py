@@ -83,6 +83,21 @@ HEAD, deliberately, so the contract stays one verb):
       ("token:class,token:class" in /etc/ils/opac.env); superseded by
       the patron_token space at Phase 4.
 
+  GET /opac/about
+      200 {"acknowledgment": a, "notice": n,
+           "sources": [{"source","cadence","last_success"}]}
+      The NLM-terms compliance surface (source-audit slice, Dec 14
+      2026): the public WAN OPAC is the project's first PUBLISHED
+      output, and the NLM terms (docs/data-sources.md, binding for
+      any published or redistributed meshgraph output) require a
+      clear and conspicuous acknowledgment plus, because this copy is
+      refreshed on a cadence, a may-not-reflect-current-data
+      disclosure. Per-source last-success stamps are read from the
+      guest-local node-exporter refresh textfiles - OPERATIONAL
+      metadata, not data; the projections-only serving contract is
+      untouched, and a source with no stamp reads null (honest
+      absence, never a lying zero).
+
   anything else -> 404 {"error": "not found"}
 
 Every results list is hard-capped at RESULT_CAP (wire honesty: the
@@ -443,6 +458,58 @@ def serial(db, form):
     return 200, body
 
 
+# --- NLM-terms compliance surface (source-audit slice, Dec 14 2026).
+# The public WAN OPAC is this project's first published output, and the
+# NLM terms recorded in docs/data-sources.md are binding for any
+# published or redistributed meshgraph output: acknowledge NLM in a
+# clear and conspicuous manner, and - because the copy is refreshed on
+# a cadence rather than continuously - disclose that it may not
+# reflect NLM's current data. Per-source last-success stamps come from
+# the guest-local node-exporter refresh textfiles (the same files
+# 74-refresh.sh writes): OPERATIONAL metadata, not data - the
+# projections-only serving contract is untouched. MeSH has no refresh
+# stamp by design (the annual release swap is a maintenance-window
+# operation; the release in force is the version every browse answers
+# with), so its last_success reads null, honestly.
+ABOUT_TEXTFILE_DIR = os.environ.get(
+    "TEXTFILE_DIR", "/var/lib/prometheus-node-exporter/textfile")
+ABOUT_SOURCES = (
+    ("pubmed", "weekly (Tue 03:10 UTC)"),
+    ("pubmed-supplement", "weekly (Tue 03:20 UTC)"),
+    ("ctis", "weekly (Tue 03:40 UTC)"),
+    ("marc", "monthly (2nd, 03:40 UTC)"),
+    ("mesh", "annual (release swap in a maintenance window)"),
+)
+ABOUT_ACK = ("Data derived from U.S. National Library of Medicine "
+             "products, including PubMed, MeSH, and NLM Catalog "
+             "record data. NLM does not endorse this service.")
+ABOUT_NOTICE = ("This copy is refreshed on a schedule and may not "
+                "reflect NLM's current data.")
+
+
+def about():
+    """GET /opac/about: acknowledgment + data-currency disclosure."""
+    sources = []
+    for name, cadence in ABOUT_SOURCES:
+        entry = {"source": name, "cadence": cadence, "last_success": None}
+        try:
+            with open(os.path.join(ABOUT_TEXTFILE_DIR,
+                                   "ils_refresh_%s.prom" % name),
+                      encoding="utf-8") as f:
+                for line in f:
+                    line = line.strip()
+                    if line.startswith(
+                            'meshgraph_refresh_last_success{source="%s"}'
+                            % name):
+                        entry["last_success"] = int(line.rsplit(" ", 1)[1])
+        except (OSError, ValueError, IndexError):
+            pass  # no stamp yet (or an odd line): stays null, honest
+        sources.append(entry)
+    return 200, {"acknowledgment": ABOUT_ACK,
+                 "notice": ABOUT_NOTICE,
+                 "sources": sources}
+
+
 def _auth_class(auth_header):
     """Bearer token -> its class; None when missing/unknown (401)."""
     if not auth_header.startswith("Bearer "):
@@ -493,6 +560,8 @@ def route(path_and_query, auth_header):
     if (len(segs) == 4 and segs[0] == "staff" and segs[1] == "space"
             and segs[3] == "count"):
         return staff_space_count(db, segs[2], auth_header)
+    if len(segs) == 2 and segs[0] == "opac" and segs[1] == "about":
+        return about()
     return 404, {"error": "not found"}
 
 

@@ -139,6 +139,65 @@ is self-contained.
   retraction source of record and RetractBase
   (https://retractbase.csic.es/) as a browsing/analysis layer.
 
+- Crossref REST API: https://api.crossref.org/ (works, references,
+  license, funding, update-type=retraction flags; the same registry
+  RWDB rides). Free, no key: public pool 5 requests/s, polite pool
+  (mailto parameter) 10 requests/s (limits revised Dec 1 2025). The
+  metadata half of the recorded availability-attribute posture (the
+  design notes source availability from Crossref/Unpaywall); recheck
+  https://www.crossref.org/documentation/retrieve-metadata/rest-api/
+  at slice time.
+
+- Unpaywall: https://api.unpaywall.org/v2/<doi>?email=<contact>
+  (OA status + best OA location per DOI). Free; a contact email is
+  required in each request; a bulk dataset exists for larger use
+  (https://unpaywall.org/products/snapshot). The availability half of
+  the availability-attribute posture; license and pool etiquette
+  re-verified at slice time (the per-source binding rule).
+
+- OpenAlex: https://openalex.org/ , API https://api.openalex.org/
+  (works, authors, sources, institutions, citations). All data CC0
+  (https://help.openalex.org/api/ ); free, polite pool with mailto.
+  Candidate for author disambiguation + citation edges (feeds the
+  probabilistic-author-linking durable value directly); overlap with
+  OpenCitations on citations - pick ONE citation source at slice time,
+  not both.
+
+- OpenCitations COCI (open DOI-to-DOI citations):
+  https://opencitations.net/ ; SPARQL endpoint + GitHub data
+  (https://github.com/opencitations/coci ). Open citations as
+  first-class entities; assess against OpenAlex citations and pick one.
+
+- Wikidata: https://www.wikidata.org/ - all structured data CC0
+  (https://www.wikidata.org/wiki/Wikidata:Licensing ), SPARQL at
+  https://query.wikidata.org/ . Candidate authority/join layer
+  (author, series, award, work identifiers incl. OCLC/VIAF links).
+
+- Open Library (Internet Archive): https://openlibrary.org/ - free
+  no-key Books/Covers/Search APIs plus monthly bulk data dumps;
+  bibliographic data CC0 (https://openlibrary.org/help/faq/using ).
+  Monograph enrichment source, scoped Dec 14 2026 (local staging
+  mandatory, per-request lookup rejected; covers = URL pointer +
+  courtesy link-back, CC0 does not cover cover art).
+
+- DOAB / OAPEN (open-access monograph discovery):
+  https://doabooks.org/ - metadata feeds, OAI-PMH, API for libraries
+  (https://doabooks.org/en/librarians/doab-metadata ). Candidate OA
+  monograph source, pairs with the Open Library slice; license
+  re-verified at slice time.
+
+- VIAF: https://viaf.org/ - data under ODC-BY (attribution required,
+  NOT CC0: https://www.oclc.org/developer/api/oclc-apis/viaf.en.html ).
+  Candidate authority enrichment; the attribution obligation is the
+  reason it ranks below the CC0 candidates. ISNI: https://isni.org/
+  (public authority data; terms re-verified at slice time).
+
+- WHO ICTRP: https://trialsearch.who.int/ (registry portal live with
+  active member-registry imports). Candidate tertiary trials source;
+  CTIS + CT.gov already cover the pilot's majors - assess only if
+  registry-network coverage gaps matter later; API status re-verified
+  at slice time (the portal has migrated before).
+
 - ORCID: annual Public Data File (XML; licence-gated):
   https://info.orcid.org/documentation/integration-guide/working-with-bulk-data/
   Public API base: https://pub.orcid.org/ . Author-identity feature
@@ -240,3 +299,21 @@ refresh runs are safe to repeat and to schedule.
 - Preprints and RWDB: not yet loaded; their cadences are already
   binding for future slices (preprints crawled by date interval,
   RWDB CSV every working day).
+- CT.gov and RxNorm (source-audit ruling, Dec 14 2026): loaders exist
+  and are tested, but both are STAGED-FILE loaders by their own
+  contracts (the loader never downloads; CT.gov bulk zip and the
+  licensed RxNorm full zip + SCR crosswalk are operator-staged) and
+  the RxNorm full release is UTS-credential-gated besides. NEITHER
+  gets an automated refresh cron: the honest cadence is a MANUAL,
+  operator-staged re-load - CT.gov when a new bulk archive is worth
+  loading, RxNorm when a new full release is fetched under the UTS
+  account. When either is live-loaded, ^load records its release and
+  a staleness rule with a generous budget (the ^load-stamp class) can
+  ride a later observability apply if the PI wants it watched.
+- Crossref and Unpaywall (not yet loaded; source entries added Dec 14
+  2026): the availability-attribute feature requires both. PROPOSED
+  cadence once loaders exist: monthly DOI-keyed re-run, churn-gated
+  (the pubmed_loader contract), in a guest slot clear of the Tuesday
+  and Sunday windows - final slot chosen at slice-authoring time.
+  Priority: highest-value pending source work (a designed feature is
+  currently sourceless).

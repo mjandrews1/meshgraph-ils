@@ -152,6 +152,26 @@ def test_result_window_is_hard_capped(client):
     assert len(r.json().get("results", [])) <= 1000
 
 
+def test_about_route_discloses_nlm_terms(client):
+    """The public OPAC's NLM-terms compliance surface (source-audit
+    slice, Dec 14 2026): conspicuous acknowledgment (including the
+    no-endorsement clause), a may-not-reflect-current-data disclosure,
+    and a per-source cadence line. last_success is asserted for SHAPE
+    only (stamp or null): an unscheduled refresh is honest absence,
+    never a lying zero."""
+    r = client.get("/opac/about")
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert "National Library of Medicine" in body["acknowledgment"]
+    assert "does not endorse" in body["acknowledgment"]
+    assert "may not reflect" in body["notice"]
+    assert {s["source"] for s in body["sources"]} == {
+        "pubmed", "pubmed-supplement", "ctis", "marc", "mesh"}
+    for s in body["sources"]:
+        assert s["cadence"], s
+        assert s["last_success"] is None or s["last_success"] > 0
+
+
 @pytest.mark.perf
 def test_browse_pilot_band(client):
     """Browse latency sits inside the pilot band (typ 1-15ms, max 20ms)."""

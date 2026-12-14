@@ -498,6 +498,25 @@ def test_staff_auth_ladder(base_url):
     assert (status, obj) == (404, {"error": "unknown space"})
 
 
+def test_about_route_discloses_nlm_terms(base_url):
+    """The NLM-terms compliance surface (source-audit slice, Dec 14
+    2026), exercised engine-free: acknowledgment with the
+    no-endorsement clause, the currency disclosure, and per-source
+    cadences. Stamps are shape-only (this machine may have no refresh
+    textfiles at all - null is honest absence); MeSH reads null by
+    design (annual release swap, no refresh stamp)."""
+    status, obj, _ = _jget(base_url, "/opac/about")
+    assert status == 200
+    assert "National Library of Medicine" in obj["acknowledgment"]
+    assert "does not endorse" in obj["acknowledgment"]
+    assert "may not reflect" in obj["notice"]
+    assert {s["source"] for s in obj["sources"]} == {
+        "pubmed", "pubmed-supplement", "ctis", "marc", "mesh"}
+    for s in obj["sources"]:
+        assert s["cadence"], s
+        assert s["last_success"] is None or s["last_success"] > 0
+
+
 def test_unknown_path_404_and_non_get_405(base_url):
     status, obj, _ = _jget(base_url, "/opac/nope/D000001")
     assert (status, obj) == (404, {"error": "not found"})
