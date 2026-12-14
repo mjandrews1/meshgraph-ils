@@ -7,7 +7,8 @@ machine. The stub mimics the binding facts that bit us live (tarantool
 LISTS, so serve.py must normalize with list()/tuple() before comparing.
 
 Bites this file must land (verified by rehearsal against deliberately
-buggy serve variants): a cap that leaks row 1001, a medline-only default
+buggy serve variants): a cap that leaks row 101 (the PI ruling of Dec
+14 2026 tightened the window 1000 -> 100), a medline-only default
 population (catalog works must stay visible), string-sorted succession
 seqs, unresolved succession edges leaking to patrons, and a missing 403
 on a known-but-not-staff token. Queue item 7 adds: a naive-prefix
@@ -221,9 +222,14 @@ def _stub_data():
             ("D02.705.400.625.800", "D000002", "2026",
              "Versioned Descriptor"),
         ]
-        # Cap + pagination: 1001 subtree rows under C99 (page 1 holds
-        # 1000, the GT resume fetches page 2; the answer is capped at
-        # exactly 1000 and row 1001 never surfaces).
+        # Cap fixture: 1001 subtree rows under C99 - MORE rows than
+        # any answer window (1000 in the original design, 100 since
+        # the Dec 14 2026 PI ruling), so the cap always bites. NB: with
+        # the 100-row window the tree walk stops inside page 1 (101
+        # rows collected), so the GT resume is not exercised through
+        # the ANSWER path anymore; the stub still pages at 1000 (the
+        # recorded facet-paging TODO's shape) and the pagination bite
+        # class remains covered by the StubDB.select_page contract.
         + [("C99.%04d" % i, "D99%04d" % i, "2026", "Cap %d" % i)
            for i in range(1001)],
     }
@@ -342,7 +348,7 @@ def test_facet_version_default_and_explicit(base_url):
 def test_result_window_hard_capped(base_url):
     status, obj, _ = _jget(base_url, "/opac/facet/DCAP")
     assert status == 200
-    assert len(obj["results"]) == 1000
+    assert len(obj["results"]) == 100
 
 
 def test_serial_direct_hit(base_url):
@@ -633,12 +639,14 @@ def test_tree_route_absent_200_empty(base_url):
 
 
 def test_tree_route_cap_and_pagination(base_url):
-    """1001 subtree rows under C99: the answer is hard-capped at 1000
-    (row 1001 never surfaces), and the walk pages GT through the PK
-    (page 1 holds 1000 rows, the resume fetches the rest)."""
+    """1001 subtree rows under C99: the answer is hard-capped at 100
+    (the Dec 14 2026 PI ruling window; row 101 never surfaces). With
+    the 100-row window the walk stops inside page 1, so the GT resume
+    is no longer exercised through the answer path - the sibling
+    boundary still must hold inside the collected prefix."""
     status, obj, _ = _jget(base_url, "/opac/tree/C99")
     assert status == 200
-    assert len(obj["results"]) == 1000
+    assert len(obj["results"]) == 100
     assert obj["results"][0]["tree_no"] == "C99.0000"
     # the sibling boundary still holds inside the paged walk
     assert all(r["tree_no"].startswith("C99.")

@@ -132,7 +132,15 @@ log = logging.getLogger("ils-opac")
 # machines without the client (the engine-free service tests stub the
 # space layer); TarantoolDB._connect imports it lazily.
 
-RESULT_CAP = 1000
+# PI RULING (Dec 14 2026, Mark): the runaway-search answer window was
+# tightened from 1000 to 100 deliberately. The window is PATRON-FACING
+# TRUNCATION, not a walk-speed lever - the facet walk still pulls the
+# whole per-dui edge set before capping, so the 47ms MG facet timing is
+# unchanged; facet PAGING (the recorded full-scale TODO) is what
+# shortens the walk. The internal walk page size (1000, select_page)
+# is unchanged: pages are the collection mechanism, the cap governs
+# the ANSWER.
+RESULT_CAP = 100
 # Default facet population (recorded decision, item 9): the INDEXED
 # allowlist, fail-closed. Never_indexed works carry no mesh_edge rows
 # by construction (loader gate), so the live mixing risk is medline vs

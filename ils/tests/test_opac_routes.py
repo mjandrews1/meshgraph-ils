@@ -23,8 +23,9 @@ PILOT_MAX_MS = 20.0
 
 # Wire window contract: the mirror of RESULT_CAP in ils/opac/serve.py
 # (every results list is hard-capped endpoint-side; enforced by
-# test_result_window_is_hard_capped below).
-RESULT_CAP = 1000
+# test_result_window_is_hard_capped below). PI ruling Dec 14 2026:
+# the window was tightened 1000 -> 100.
+RESULT_CAP = 100
 
 pytestmark = [
     pytest.mark.phase2,
@@ -114,10 +115,11 @@ def test_facet_qual_narrows_never_widens(client):
     Window honesty (found live Dec 3 2026, first suite3 run): the
     facet response is hard-capped at RESULT_CAP endpoint-side, and
     D003695's unfiltered status=all population OVERFLOWS the
-    1000-row window, so the unfiltered response is a truncated head
+    100-row window (PI ruling Dec 14 2026; was 1000), so the
+    unfiltered response is a truncated head
     - a full-set subset assert through the wire is vacuously
     falsifiable (the filtered 951 legitimately carry works beyond
-    window position 1000 in select order; the endpoint kept its
+    window position 100 in select order; the endpoint kept its
     recorded window contract, paging is the recorded full-scale
     TODO). Cardinality narrowing min(CAP,F) <= min(CAP,U) holds
     through the window for any subset filter; the set-subset form is
@@ -147,9 +149,10 @@ def test_facet_qual_narrows_never_widens(client):
 
 
 def test_result_window_is_hard_capped(client):
-    """The runaway-search gate: no response may exceed the 1000-row window."""
+    """The runaway-search gate: no response may exceed the 100-row
+    window (PI ruling Dec 14 2026; was 1000)."""
     r = client.get("/opac/mesh/D009157", params={"version": "2026"})
-    assert len(r.json().get("results", [])) <= 1000
+    assert len(r.json().get("results", [])) <= RESULT_CAP
 
 
 def test_about_route_discloses_nlm_terms(client):
