@@ -1,5 +1,5 @@
 {
-  "model_rev": "pilot-2026-12-03",
+  "model_rev": "pilot-2026-12-14",
   "contract": "HUMAN-REVISED ONLY (Nov 25 design): never auto-fit, never machine-edited; 3 consecutive REDs = model-or-system drift, a human updates a band with a written why. Pilot bands are WIDE ON PURPOSE: pilot green is not full-scale confidence.",
   "bands": {
     "ffi_get_warm": {
@@ -24,6 +24,12 @@
       "measured_layer": "End-to-end HTTP GET /opac/facet/D004679 over guest loopback, fresh TCP per request, warm; the PILOT python serving tier (serve.py). HUMAN-REVISED 2026-12-03 (Mark): bands tightened deliberately below the Nov 25 capacity model (10-100ms typ / 200ms max) around the pilot tier - recorded evidence ~0.96ms typ at 1.9M edges, ~1.0-1.7ms warm at 4.77M edges. Re-baseline when the Lua serving layer lands.",
       "typ_p50_us": 10000,
       "max_p95_us": 50000,
+      "n": 50
+    },
+    "facet_mg": {
+      "measured_layer": "End-to-end HTTP GET /opac/facet/D009157 over guest loopback, fresh TCP per request, warm; the PILOT python serving tier (serve.py). D009157 = Myasthenia Gravis, the corpus-central descriptor (the whole corpus is MG-related), so the heaviest facet walk in the database - the class the D004679-based facet_count band cannot see. HUMAN-ADDED 2026-12-14 (Mark, PI ruling after the D009157 search-flow measurement): recorded evidence p50 47.05ms / p95 55.72ms / one 190ms outlier, n=20 warm, Dec 14, host vantage through the LXD proxy (loopback will read slightly lower). Bands set AT THE MEASURED CLASS with pilot-wide headroom: typ = the measured p50 rounded to 50ms; p95 ceiling 150ms, ~2.7x the measured p95, so the outlier class never false-REDs while a real doubling of the walk still breaches. This band watches the serve.py honest TODO (facet paging / Lua-side serving, the recorded full-scale fix): re-baseline when that fix lands.",
+      "typ_p50_us": 50000,
+      "max_p95_us": 150000,
       "n": 50
     }
   },

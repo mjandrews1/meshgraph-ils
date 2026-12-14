@@ -35,6 +35,14 @@ Phase 1 honest scope - only the layers that exist are measured:
                 tier (serve.py); re-baselines when the Lua serving layer
                 lands, per the Nov 25 design.
   facet_count   same posture on /opac/facet/D004679 (the facet walk).
+  facet_mg      same posture on /opac/facet/D009157 - the corpus-central
+                descriptor (the whole corpus is MG-related), so the
+                heaviest facet walk in the database. Added 2026-12-14 by
+                PI ruling after the D009157 search-flow measurement
+                (p50 47.05ms / p95 55.72ms through the LXD proxy): the
+                facet_count band (D004679, the light case) cannot see
+                this class. Re-baseline when the facet-paging /
+                Lua-side serving fix lands (the serve.py honest TODO).
 Bands with no layer yet (fts_title, rebuild_mesh_edge, loader_rate)
 are absent from the model file on purpose; they join when their layer
 exists. A probe shipping ahead of its model band is inert: run()
@@ -77,6 +85,7 @@ TNT_HOST = os.environ.get("TNT_HOST", "127.0.0.1")
 TNT_PORT = int(os.environ.get("TNT_PORT", "3301"))
 OPAC_URL = os.environ.get("OPAC_URL", "http://127.0.0.1:8080")
 OPAC_PROBE_DUI = "D004679"  # the acceptance descriptor, live in every load
+OPAC_MG_DUI = "D009157"    # Myasthenia Gravis: the corpus-central descriptor
 OPAC_WARMUP = 5             # the bands are the WARM numbers by name
 OPAC_TIMEOUT_S = 10.0       # a hung OPAC is an honest failure, not a hung cron
 
@@ -166,11 +175,25 @@ def probe_facet_count(n):
     return _probe_opac_route("/opac/facet/" + OPAC_PROBE_DUI, n)
 
 
+def probe_facet_mg(n):
+    """n timed end-to-end GETs of the MG facet route (read-only).
+
+    The corpus-central descriptor: the heaviest facet walk in the
+    database (every MG work carries D009157, most with qualifier
+    leaves, and the facet transfers the whole per-dui edge set before
+    the pilot tier filters it in Python - the serve.py honest TODO).
+    The facet_count band (D004679) is the light case; this band watches
+    the heavy one, so the weekly PerfBandRed alarm sees the class the
+    Dec 14 2026 measurement found (p50 47.05ms through the LXD proxy)."""
+    return _probe_opac_route("/opac/facet/" + OPAC_MG_DUI, n)
+
+
 PROBES = {
     "ffi_get_warm": probe_ffi_get_warm,
     "netbox_rtt": probe_netbox_rtt,
     "opac_browse": probe_opac_browse,
     "facet_count": probe_facet_count,
+    "facet_mg": probe_facet_mg,
 }
 
 
