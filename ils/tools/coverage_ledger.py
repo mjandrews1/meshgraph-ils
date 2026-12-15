@@ -29,6 +29,7 @@ repo so every change to it rides a reviewed push):
                mesh    (corpus-level)                          pending
                rxnorm  (corpus-level)                          pending
                avail   (corpus-level)                          pending
+               openlibrary (corpus-level)                      pending
   verdicts: OK           loaded/ran, scheduled, within cadence
             PENDING      loaded, refresh deliberately not yet
                          scheduled (the note carries the reason)
@@ -110,6 +111,11 @@ SCHEDULE = [
      "availability attribute's sources); operator-run DOI-budget "
      "baseline fill first, weekly maintenance cron at the next "
      "74-refresh touch", None),
+    ("openlibrary", None, "pending",
+     "loader landed Dec 15 2026 (staged monthly CC0 dump; the loader "
+     "never downloads); operator stages the dump on storage -> guest, "
+     "re-runs are churn-gated; OCLN join deferred (no marc 035 "
+     "attribute exists)", None),
 ]
 
 ALARM_VERDICTS = ("MISSING", "STALE", "UNKNOWN")
