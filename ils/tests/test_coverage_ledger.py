@@ -87,6 +87,7 @@ def test_ledger_clean_green():
     add_pubmed(ydb, {"1796699401": TERM_BASE, "1796833200": TERM_SUPP})
     add_family(ydb, "ctis")
     add_family(ydb, "marc")
+    add_family(ydb, "openlibrary")
     add_family(ydb, "ctgov")
     add_family(ydb, "mesh")
     add_family(ydb, "rxnorm")
@@ -113,6 +114,7 @@ def test_unknown_family_alarms():
     add_pubmed(ydb, {"1796699401": TERM_BASE, "1796833200": TERM_SUPP})
     add_family(ydb, "ctis")
     add_family(ydb, "marc")
+    add_family(ydb, "openlibrary")
     add_family(ydb, "ctgov")
     add_family(ydb, "mesh")
     add_family(ydb, "rxnorm")
@@ -131,6 +133,7 @@ def test_unknown_pubmed_term_alarms():
                      "1796900001": "gastroparesis[MeSH Terms]"})
     add_family(ydb, "ctis")
     add_family(ydb, "marc")
+    add_family(ydb, "openlibrary")
     add_family(ydb, "ctgov")
     add_family(ydb, "mesh")
     add_family(ydb, "rxnorm")
@@ -158,6 +161,7 @@ def test_scheduled_pubmed_term_missing_alarms():
     add_pubmed(ydb, {"1796699401": TERM_BASE})  # supplement never ran
     add_family(ydb, "ctis")
     add_family(ydb, "marc")
+    add_family(ydb, "openlibrary")
     add_family(ydb, "ctgov")
     add_family(ydb, "mesh")
     add_family(ydb, "rxnorm")
@@ -177,6 +181,7 @@ def test_flapping_term_leaf_never_read():
     ydb.set("^load", ("pubmed", "term"), TERM_SUPP)  # the flap state
     add_family(ydb, "ctis")
     add_family(ydb, "marc")
+    add_family(ydb, "openlibrary")
     add_family(ydb, "ctgov")
     add_family(ydb, "mesh")
     add_family(ydb, "rxnorm")
@@ -196,13 +201,13 @@ def test_pending_not_loaded_is_not_an_alarm():
     add_pubmed(ydb, {"1796699401": TERM_BASE, "1796833200": TERM_SUPP})
     add_family(ydb, "ctis")
     add_family(ydb, "marc")
+    add_family(ydb, "openlibrary")
     # ctgov/mesh/rxn/euctr never loaded
     ec, text = run(ydb)
     assert ec == 0, text
     assert "NOT-LOADED" in text
     lines = text.splitlines()
-    for fam in ("ctgov", "mesh", "rxnorm", "euctr", "avail",
-                 "openlibrary"):
+    for fam in ("ctgov", "mesh", "rxnorm", "euctr", "avail"):
         assert any(l.strip().startswith(fam) for l in lines), fam
     assert "coverage ledger clean" in text
 
@@ -216,6 +221,7 @@ def test_stale_evidence_alarms():
     add_pubmed(ydb, {"1796699401": TERM_BASE, "1796833200": TERM_SUPP})
     add_family(ydb, "ctis")
     add_family(ydb, "marc")
+    add_family(ydb, "openlibrary")
     add_family(ydb, "ctgov")
     add_family(ydb, "mesh")
     add_family(ydb, "rxnorm")
