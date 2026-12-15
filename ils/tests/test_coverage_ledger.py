@@ -201,7 +201,7 @@ def test_pending_not_loaded_is_not_an_alarm():
     assert ec == 0, text
     assert "NOT-LOADED" in text
     lines = text.splitlines()
-    for fam in ("ctgov", "mesh", "rxnorm", "euctr"):
+    for fam in ("ctgov", "mesh", "rxnorm", "euctr", "avail"):
         assert any(l.strip().startswith(fam) for l in lines), fam
     assert "coverage ledger clean" in text
 

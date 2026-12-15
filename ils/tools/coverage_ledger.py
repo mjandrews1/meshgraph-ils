@@ -28,6 +28,7 @@ repo so every change to it rides a reviewed push):
                euctr   (corpus-level)                          pending
                mesh    (corpus-level)                          pending
                rxnorm  (corpus-level)                          pending
+               avail   (corpus-level)                          pending
   verdicts: OK           loaded/ran, scheduled, within cadence
             PENDING      loaded, refresh deliberately not yet
                          scheduled (the note carries the reason)
@@ -104,6 +105,11 @@ SCHEDULE = [
      None),
     ("rxnorm", None, "pending",
      "baseline complete; refresh design deferred (family rxnorm, fixed Dec 9 live)", None),
+    ("avail", None, "pending",
+     "loader landed Dec 15 2026 (crossref+unpaywall evidence, the "
+     "availability attribute's sources); operator-run DOI-budget "
+     "baseline fill first, weekly maintenance cron at the next "
+     "74-refresh touch", None),
 ]
 
 ALARM_VERDICTS = ("MISSING", "STALE", "UNKNOWN")
