@@ -98,6 +98,31 @@ def test_browse_carries_tree_numbers(client):
     assert "C10.114.656" in results[0]["tree"], results[0]["tree"]
 
 
+def test_facet_window_is_newest_first(client):
+    """PI ruling (Dec 16 2026): the facet window is the 100 MOST RECENT
+    works - publication year DESC, unknown years LAST, ties by work_id.
+    Asserted on the census-proven overflowing D003695 all-window: the
+    served sort key is year_desc, the window fills to the cap, every row
+    carries its year, the known years are non-increasing across the
+    window, and any unknown-year rows sit strictly after them. (The
+    catalog-added tiebreak is the recorded TODO: no ingest stamp
+    exists in the projections yet.)"""
+    r = client.get("/opac/facet/D003695", params={"status": "all"})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["sort"] == "year_desc", body.get("sort")
+    results = body["results"]
+    assert len(results) == RESULT_CAP, len(results)
+    years = [x["year"] for x in results]
+    known = [int(y) for y in years if y.isdigit()]
+    assert all(known[i] >= known[i + 1]
+               for i in range(len(known) - 1)), known
+    if not all(y.isdigit() for y in years):
+        first_unknown = next(i for i, y in enumerate(years)
+                             if not y.isdigit())
+        assert first_unknown == len(known), "unknown-year rows must sort last"
+
+
 def test_facet_qual_malformed_is_rejected(client):
     """Queue item 5: a ?qual= that is not a QUI shape is a 400 with a
     named error - through the real route, never a silent ignore."""

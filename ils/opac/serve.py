@@ -101,7 +101,11 @@ HEAD, deliberately, so the contract stays one verb):
   anything else -> 404 {"error": "not found"}
 
 Every results list is hard-capped at RESULT_CAP (wire honesty: the
-window contract is enforced here, not in the client).
+window contract is enforced here, not in the client). Since the Dec 16
+2026 PI ruling the FACET window is the 100 MOST RECENT works by
+publication year (year DESC, unknown last, work_id tiebreak; sort
+before cap) and the response carries "sort": "year_desc" plus each
+row's "year" - the cap-bite semantics changed, the cap did not.
 
 Honest TODOs recorded here: (1) facet paging beyond the RESULT_CAP
 window is the recorded full-scale TODO (per-dui paging via a
@@ -152,6 +156,7 @@ KNOWN_SPACES = frozenset({
     "mesh_tree", "issn_form_conflict",
 })
 MESH_DESC_SPACE = "mesh_desc"
+CITATION_SPACE = "citation"
 MESH_EDGE_SPACE = "mesh_edge"
 MESH_EDGE_DUI_INDEX = "dui_version"
 MESH_TREE_SPACE = "mesh_tree"
@@ -395,12 +400,35 @@ def facet(db, dui, version, status, qual=""):
         qworks = {t[0] for t in all_rows
                   if t[3] == qual and t[2] == version}
         rows = [t for t in rows if t[0] in qworks]
-    results = [{"work_id": t[0], "status": t[4]} for t in rows[:RESULT_CAP]]
+    # PI ruling (Dec 16 2026, Mark): the facet window is the 100 MOST
+    # RECENT works - publication year DESC (the citation space's year;
+    # unknown years sort LAST), ties by work_id ASC (deterministic).
+    # The catalog-added tiebreak Mark ruled is the RECORDED TODO: the
+    # projections carry no ingest stamp, and none is invented here.
+    # Sort FIRST, cap SECOND: the window is the top of the sorted set,
+    # never a truncated head of select order. The year join is per-work
+    # PK gets on the filtered set (pilot band, like the whole-set walk;
+    # the full-scale recorded TODO is a (dui,version,work_id,year)
+    # index or a Lua-side sort).
+    years = {}
+    for t in rows:
+        if t[0] not in years:
+            crow = _rows(db.select(CITATION_SPACE, (t[0],)))
+            years[t[0]] = crow[0][2] if crow else ""
+
+    def _recency(t):
+        y = years.get(t[0], "")
+        return (-int(y), t[0]) if y.isdigit() else (1, t[0])
+
+    rows.sort(key=_recency)
+    results = [{"work_id": t[0], "status": t[4], "year": years.get(t[0], "")}
+               for t in rows[:RESULT_CAP]]
     return 200, {
         "dui": dui,
         "version": version,
         "status_filter": status_filter,
         "qual_filter": qual,
+        "sort": "year_desc",
         "results": results,
     }
 
