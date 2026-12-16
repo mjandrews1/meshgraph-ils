@@ -105,8 +105,9 @@ window contract is enforced here, not in the client). Since the Dec 16
 2026 PI ruling the FACET window is the 100 MOST RECENT works by
 publication year (year DESC, unknown last, first-author then
 work_id tiebreak; sort before cap) and the response carries
-"sort": "year_desc" plus each row's "year" and verbatim
-"first_author" - the cap-bite semantics changed, the cap did not.
+"sort": "year_desc" plus each row's "year", verbatim
+"first_author" and its "title" - the cap-bite semantics changed, the
+cap did not.
 
 Honest TODOs recorded here: (1) facet paging beyond the RESULT_CAP
 window is the recorded full-scale TODO (per-dui paging via a
@@ -410,16 +411,18 @@ def facet(db, dui, version, status, qual=""):
     # here; unknown-year rows keep their after-every-dated-row position
     # until the stamp slice lands. Sort FIRST, cap SECOND: the window
     # is the top of the sorted set, never a truncated head of select
-    # order. The year/author join is per-work PK gets on the filtered
+    # order. The year/author/title join is per-work PK gets on the filtered
     # set (pilot band, like the whole-set walk; the full-scale recorded
     # TODO is a (dui,version,work_id,year) index or a Lua-side sort).
     years = {}
     firsts = {}
+    titles = {}
     for t in rows:
         if t[0] not in years:
             crow = _rows(db.select(CITATION_SPACE, (t[0],)))
             years[t[0]] = crow[0][2] if crow else ""
             firsts[t[0]] = crow[0][5] if crow else ""
+            titles[t[0]] = crow[0][1] if crow else ""
 
     def _recency(t):
         y = years.get(t[0], "")
@@ -429,6 +432,7 @@ def facet(db, dui, version, status, qual=""):
 
     rows.sort(key=_recency)
     results = [{"work_id": t[0], "first_author": firsts.get(t[0], ""),
+                "title": titles.get(t[0], ""),
                 "status": t[4], "year": years.get(t[0], "")}
                for t in rows[:RESULT_CAP]]
     return 200, {

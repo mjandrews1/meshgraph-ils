@@ -115,6 +115,7 @@ def test_facet_window_is_newest_first(client):
     results = body["results"]
     assert len(results) == RESULT_CAP, len(results)
     assert all("first_author" in x for x in results)
+    assert all("title" in x for x in results)
     years = [x["year"] for x in results]
     known = [int(y) for y in years if y.isdigit()]
     assert all(known[i] >= known[i + 1]
