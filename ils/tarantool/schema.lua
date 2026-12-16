@@ -61,11 +61,16 @@ log.info('schema: mesh_desc space ready (dui,version string PK; canonical rebuil
 
 -- Canonical citation tuple (citation/mesh_edge projection slice; owned
 -- together with daemon.py + ils/sync/rebuild_catalog.py): (work_id,
--- title, year, indexing_status, abs_ptr), PK work_id; TREE (indexing_
+-- title, year, indexing_status, abs_ptr, first_author), PK work_id;
+-- TREE (indexing_
 -- status, work_id) is the population-partition query path (the
 -- acceptance route's "only the medline_indexed population is
 -- returned"). abs_ptr is "" until the abstracts slice (capacity model:
--- abstracts are never in memtx at full scale). The model annex also
+-- abstracts are never in memtx at full scale). first_author (Dec 16
+-- 2026 PI ruling, Mark): the VERBATIM author-1 byline from
+-- ^entity("work", id, "author", "1"), name part before the tilde, ""
+-- when no authors - evidence, not identity (the linking-records
+-- slice owns canonical identities). The model annex also
 -- lists FULLTEXT(title): Tarantool core has no FULLTEXT index type, so
 -- the FTS layer lands as its own slice and indexes this same space (a
 -- format change is NOT needed for it; recorded so nobody hunts for a
@@ -73,9 +78,9 @@ log.info('schema: mesh_desc space ready (dui,version string PK; canonical rebuil
 local s2 = box.space.citation
 if s2 then
   local fmt = s2:format()
-  if 5 ~= #fmt or 'work_id' ~= fmt[1].name or 'title' ~= fmt[2].name
+  if 6 ~= #fmt or 'work_id' ~= fmt[1].name or 'title' ~= fmt[2].name
       or 'year' ~= fmt[3].name or 'indexing_status' ~= fmt[4].name
-      or 'abs_ptr' ~= fmt[5].name then
+      or 'abs_ptr' ~= fmt[5].name or 'first_author' ~= fmt[6].name then
     s2:drop()
     s2 = nil
     log.warn('schema: dropped foreign-format citation (disposable '
@@ -91,6 +96,7 @@ s2 = s2 or box.schema.space.create('citation', {
     { name = 'year',            type = 'string' },
     { name = 'indexing_status', type = 'string' },
     { name = 'abs_ptr',         type = 'string' },
+    { name = 'first_author',      type = 'string' },
   },
 })
 s2:create_index('primary', {

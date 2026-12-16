@@ -35,9 +35,11 @@ globals-derived (rebuild == identity). Spaces are disposable projections.
 Catalog projections (citation/mesh_edge slice; shapes owned together
 with schema.lua + ils/sync/rebuild_catalog.py, the batch twin of
 rebuild.py): family "work" records project the citation space
-(work_id, title, year, indexing_status, abs_ptr) - title from
+(work_id, title, year, indexing_status, abs_ptr, first_author) - title from
 ^entity("work", id) ("" for valueless nodes), year/indexing_status from
-attributes, abs_ptr "" until the abstracts slice - and family "meshEdge"
+attributes, abs_ptr "" until the abstracts slice, first_author the
+verbatim author-1 byline (name before the tilde, "" when none) - and
+family "meshEdge"
 records (written by the ilszme1-4 trigger defs on ^meshEdge) reconcile
 the mesh_edge space (work_id, dui, version, qual, status, verdict,
 link_id) per node: truth is ^meshEdge(node, dui, ver) plus the depth-4
@@ -213,9 +215,16 @@ def _project_citation(work_id):
     title = t.decode("utf-8") if t is not None else ""
     year = _work_attr(work_id, "year")
     status = _work_attr(work_id, "indexing_status")
+    # first_author (Dec 16 2026 PI ruling, Mark): the VERBATIM author-1
+    # byline, ^entity("work", id, "author", "1") name part before the
+    # tilde, "" when the record carries no authors - evidence, not
+    # identity (the linking-records slice owns canonical identities).
+    a1 = yottadb.get(ENTITY_GLOBAL, (WORK_FAMILY, work_id, "author", "1"))
+    first_author = a1.decode("utf-8").split("~", 1)[0] if a1 is not None else ""
     # abs_ptr stays "" until the abstracts slice (capacity model:
     # abstracts are never in memtx at full scale).
-    tnt.replace(CITATION_SPACE, (work_id, title, year, status, ""))
+    tnt.replace(CITATION_SPACE, (work_id, title, year, status, "",
+                                 first_author))
 
 
 def _work_attr(work_id, name):

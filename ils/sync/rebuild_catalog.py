@@ -10,7 +10,8 @@ a qualifier row per depth-4 leaf, item 13). Tuple shapes are owned
 here together with daemon.py and ils/tarantool/schema.lua
 (capacity-model annex):
 
-  citation  (work_id, title, year, indexing_status, abs_ptr)  PK work_id
+  citation  (work_id, title, year, indexing_status, abs_ptr,
+             first_author)  PK work_id
   mesh_edge (work_id, dui, version, qual, status, verdict, link_id)  PK all seven
 
 The serving slice (item 9) adds three spaces owned by the same
@@ -182,8 +183,11 @@ def _attr(subs):
 
 def rebuild_citations(flush):
     """One citation tuple per ^entity("work", id): (id, title, year,
-    indexing_status, ""). Valueless nodes (children only) get title "" -
-    the same per-id truth contract as the mesh walk."""
+    indexing_status, "", first_author). Valueless nodes (children only)
+    get title "" - the same per-id truth contract as the mesh walk.
+    first_author (Dec 16 2026 PI ruling, Mark): the VERBATIM author-1
+    byline, name part before the tilde, "" when no authors - evidence,
+    not identity."""
     scanned = 0
     cur = ""
     while True:
@@ -196,7 +200,9 @@ def rebuild_citations(flush):
         title = t.decode("utf-8") if t is not None else ""
         year = _attr((WORK_FAMILY, wid, "year"))
         status = _attr((WORK_FAMILY, wid, "indexing_status"))
-        flush.add((wid, title, year, status, ""))
+        a1 = yottadb.get(ENTITY_GLOBAL, (WORK_FAMILY, wid, "author", "1"))
+        first_author = a1.decode("utf-8").split("~", 1)[0] if a1 is not None else ""
+        flush.add((wid, title, year, status, "", first_author))
         scanned += 1
     flush.flush()
     return scanned

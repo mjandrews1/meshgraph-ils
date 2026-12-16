@@ -100,7 +100,8 @@ def test_browse_carries_tree_numbers(client):
 
 def test_facet_window_is_newest_first(client):
     """PI ruling (Dec 16 2026): the facet window is the 100 MOST RECENT
-    works - publication year DESC, unknown years LAST, ties by work_id.
+    works - publication year DESC, unknown years LAST, ties by first
+    author then work_id (Dec 16 2026 tiebreak amendment, Mark).
     Asserted on the census-proven overflowing D003695 all-window: the
     served sort key is year_desc, the window fills to the cap, every row
     carries its year, the known years are non-increasing across the
@@ -113,6 +114,7 @@ def test_facet_window_is_newest_first(client):
     assert body["sort"] == "year_desc", body.get("sort")
     results = body["results"]
     assert len(results) == RESULT_CAP, len(results)
+    assert all("first_author" in x for x in results)
     years = [x["year"] for x in results]
     known = [int(y) for y in years if y.isdigit()]
     assert all(known[i] >= known[i + 1]
