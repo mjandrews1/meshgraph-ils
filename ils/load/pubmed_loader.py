@@ -565,7 +565,6 @@ def main(argv=None):
 
     seen = distinct = dupes = writes = skips = edges = dangling = authors = 0
     qualedges = qdangling = 0
-    titleless_stats = {"titleless": 0, "lesspmids": []}
     titleless_stats = {"titleless": 0, "titleless_pmids": []}
     run_pmids = set()
     for path, lo, hi, n in files:
