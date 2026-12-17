@@ -102,12 +102,14 @@ HEAD, deliberately, so the contract stays one verb):
 
 Every results list is hard-capped at RESULT_CAP (wire honesty: the
 window contract is enforced here, not in the client). Since the Dec 16
-2026 PI ruling the FACET window is the 100 MOST RECENT works by
+2026 PI ruling the FACET window is the MOST RECENT works by
 publication year (year DESC, unknown last, first-author then
 work_id tiebreak; sort before cap) and the response carries
 "sort": "year_desc" plus each row's "year", verbatim
 "first_author" and its "title" - the cap-bite semantics changed, the
-cap did not.
+cap did not. The Dec 17 2026 PI ruling tightens the FACET window
+itself to 20 (FACET_WINDOW below, the display set the patron sees);
+every other endpoint keeps the Dec 14 RESULT_CAP=100 window.
 
 Honest TODOs recorded here: (1) facet paging beyond the RESULT_CAP
 window is the recorded full-scale TODO (per-dui paging via a
@@ -147,6 +149,14 @@ log = logging.getLogger("ils-opac")
 # is unchanged: pages are the collection mechanism, the cap governs
 # the ANSWER.
 RESULT_CAP = 100
+# PI RULING (Dec 17 2026, Mark): the FACET window tightens to 20 -
+# the display set the patron sees. FACET-ONLY: the walk/retrieval
+# machinery is UNCHANGED (pages of 1000 collect the whole per-dui
+# edge set; sort FIRST over the full population, cap SECOND - the
+# displayed 20 ARE the 20 newest of ALL, never the head of a
+# truncated fetch), and every other endpoint keeps the Dec 14
+# RESULT_CAP=100 window.
+FACET_WINDOW = 20
 # Default facet population (recorded decision, item 9): the INDEXED
 # allowlist, fail-closed. Never_indexed works carry no mesh_edge rows
 # by construction (loader gate), so the live mixing risk is medline vs
@@ -403,7 +413,9 @@ def facet(db, dui, version, status, qual=""):
                   if t[3] == qual and t[2] == version}
         rows = [t for t in rows if t[0] in qworks]
     # PI ruling (Dec 16 2026, Mark; tiebreak amended same night): the
-    # facet window is the 100 MOST RECENT works - publication year DESC
+    # facet window is the MOST RECENT works - publication year DESC
+    # (tightened to 20, FACET_WINDOW, by the Dec 17 2026 PI ruling:
+    # the display set)
     # (the citation space's year; unknown years sort LAST), ties by
     # FIRST AUTHOR ASC, then work_id ASC (deterministic). The
     # catalog-added backup-date fallback Mark ruled is the RECORDED
@@ -434,7 +446,7 @@ def facet(db, dui, version, status, qual=""):
     results = [{"work_id": t[0], "first_author": firsts.get(t[0], ""),
                 "title": titles.get(t[0], ""),
                 "status": t[4], "year": years.get(t[0], "")}
-               for t in rows[:RESULT_CAP]]
+               for t in rows[:FACET_WINDOW]]
     return 200, {
         "dui": dui,
         "version": version,

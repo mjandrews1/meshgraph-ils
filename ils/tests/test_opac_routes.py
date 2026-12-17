@@ -26,6 +26,10 @@ PILOT_MAX_MS = 20.0
 # test_result_window_is_hard_capped below). PI ruling Dec 14 2026:
 # the window was tightened 1000 -> 100.
 RESULT_CAP = 100
+# Mirror of the facet-only display window in serve.py (Dec 17 2026
+# PI ruling: the facet endpoint caps at 20; other endpoints keep
+# RESULT_CAP).
+FACET_WINDOW = 20
 
 pytestmark = [
     pytest.mark.phase2,
@@ -99,9 +103,11 @@ def test_browse_carries_tree_numbers(client):
 
 
 def test_facet_window_is_newest_first(client):
-    """PI ruling (Dec 16 2026): the facet window is the 100 MOST RECENT
+    """PI ruling (Dec 16 2026): the facet window is the MOST RECENT
     works - publication year DESC, unknown years LAST, ties by first
     author then work_id (Dec 16 2026 tiebreak amendment, Mark).
+    Window size 20 per the Dec 17 2026 PI ruling (the display set;
+    was 100 since Dec 14, 1000 before that).
     Asserted on the census-proven overflowing D003695 all-window: the
     served sort key is year_desc, the window fills to the cap, every row
     carries its year, the known years are non-increasing across the
@@ -113,7 +119,7 @@ def test_facet_window_is_newest_first(client):
     body = r.json()
     assert body["sort"] == "year_desc", body.get("sort")
     results = body["results"]
-    assert len(results) == RESULT_CAP, len(results)
+    assert len(results) == FACET_WINDOW, len(results)
     assert all("first_author" in x for x in results)
     assert all("title" in x for x in results)
     years = [x["year"] for x in results]
@@ -141,13 +147,14 @@ def test_facet_qual_narrows_never_widens(client):
     NON-EMPTY and strictly narrower than the unfiltered one.
 
     Window honesty (found live Dec 3 2026, first suite3 run): the
-    facet response is hard-capped at RESULT_CAP endpoint-side, and
+    facet response is hard-capped at FACET_WINDOW endpoint-side, and
     D003695's unfiltered status=all population OVERFLOWS the
-    100-row window (PI ruling Dec 14 2026; was 1000), so the
+    20-row window (PI ruling Dec 17 2026; was 100 since Dec 14,
+    1000 before that), so the
     unfiltered response is a truncated head
     - a full-set subset assert through the wire is vacuously
     falsifiable (the filtered 951 legitimately carry works beyond
-    window position 100 in select order; the endpoint kept its
+    window position 20 in select order; the endpoint kept its
     recorded window contract, paging is the recorded full-scale
     TODO). Cardinality narrowing min(CAP,F) <= min(CAP,U) holds
     through the window for any subset filter; the set-subset form is
@@ -170,7 +177,7 @@ def test_facet_qual_narrows_never_widens(client):
         "qual= had no effect through the route (silent ignore)")
     assert len(got) <= len(base_got), (
         "qual filter must narrow, never widen (window cardinality)")
-    if len(base_got) < RESULT_CAP:
+    if len(base_got) < FACET_WINDOW:
         # Base window carries the full population: the strict subset
         # form is checkable through the wire.
         assert got <= base_got, "qual filter must narrow, never widen"

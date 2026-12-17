@@ -346,9 +346,12 @@ def test_facet_version_default_and_explicit(base_url):
 
 
 def test_result_window_hard_capped(base_url):
+    # facet window = FACET_WINDOW (20, the Dec 17 2026 PI ruling -
+    # the display set; was 100 since Dec 14); the DCAP fixture
+    # overflows it.
     status, obj, _ = _jget(base_url, "/opac/facet/DCAP")
     assert status == 200
-    assert len(obj["results"]) == 100
+    assert len(obj["results"]) == 20
 
 
 def test_serial_direct_hit(base_url):
