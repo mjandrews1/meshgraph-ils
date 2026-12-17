@@ -136,9 +136,25 @@ SPLIT_THRESHOLD = 9000    # < the 9,999 hard cap, headroom for live growth
 EFETCH_PAGE = 9999
 STATUS = {"MEDLINE": "medline_indexed",
           "PubMed-not-MEDLINE": "never_indexed",
-          "In-Process": "in_process"}  # capital P: live-verified real bytes
+          "In-Process": "in_process",   # capital P: live-verified real bytes
                                        # (the canvas skeleton's "In-process"
                                        # is wrong; the fixture caught it)
+          "Publisher": "in_process"}    # live-verified Dec 17 2026, the n1334
+                                       # capacity probe (first record,
+                                       # PMID 41605286): the newest PMID
+                                       # range carries publisher-supplied
+                                       # records absent from MeSH-queried
+                                       # slices. Publisher = awaiting NLM
+                                       # review, carries no MeSH headings,
+                                       # the pipeline's earliest stage -> the
+                                       # in_process population (binding rule 1
+                                       # holds: no mesh edges, so the per-edge
+                                       # status gate agrees by construction).
+                                       # OLDMEDLINE stays deliberately ABSENT:
+                                       # fail-closed catches it if the
+                                       # oldest-file bracket ever runs, and
+                                       # that mapping is ruled with the record
+                                       # in hand, not pre-guessed.
 
 
 def resolve_ydb_dist():

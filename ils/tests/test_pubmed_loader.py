@@ -114,6 +114,23 @@ def test_status_mapping_real_bytes():
     assert [r["status"] for r in got] == [e[1] for e in EXPECTED]
 
 
+def test_publisher_status_maps_in_process():
+    # Live-verified Dec 17 2026 (the n1334 capacity probe): the newest PMID
+    # range carries Status="Publisher" records - publisher-supplied, no MeSH
+    # headings, awaiting NLM review. They map to the in_process population
+    # (binding rule 1); the trusted-source abort remains the gate for every
+    # still-unknown status (OLDMEDLINE deliberately unmapped).
+    mod = _loader()
+    rec = (b'<PubmedArticleSet><PubmedArticle>'
+           b'<MedlineCitation Status="Publisher">'
+           b'<PMID>41605286</PMID>'
+           b'<Article><ArticleTitle>T</ArticleTitle></Article>'
+           b'</MedlineCitation></PubmedArticle></PubmedArticleSet>')
+    got = list(mod.iter_citations(io.BytesIO(rec)))
+    assert len(got) == 1
+    assert got[0]["status"] == "in_process", got[0]
+
+
 def test_title_markup_preserved():
     # ArticleTitle carries inline markup in the real record; the stored
     # title is the FULL flattened text (itertext), not just the leading
