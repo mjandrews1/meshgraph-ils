@@ -347,7 +347,18 @@ def _parse_article(elem):
     title_el = mc.find("Article/ArticleTitle")
     title = "".join(title_el.itertext()) if title_el is not None else ""
     if not title:
-        raise ValueError("empty ArticleTitle for PMID %s (trusted source, aborting)" % pmid)
+        # Live-verified Dec 17 2026 (the n1334 capacity probe): in-flight
+        # publisher records can carry <ArticleTitle/> empty (n1334: 14 of
+        # 4,989 records, all Publisher-status). A title IS the work node's
+        # core value, so a titleless record is NOT loaded - but it is a
+        # counted-and-warned SKIP class (the dangling-descriptor precedent),
+        # never a silent drop: iter_citations records it in stats and the
+        # run summary warns with the count and first PMIDs. The daily update
+        # files complete these records; until then the corpus honestly
+        # lacks them. NOT an abort: this shape is 0.3% of the real corpus,
+        # and the trusted-source abort stays armed for every OTHER
+        # unexpected form.
+        return None
 
     doi = None
     for el in mc.findall("Article/ELocationID"):
@@ -415,7 +426,7 @@ def _parse_article(elem):
     }
 
 
-def iter_citations(stream):
+def iter_citations(stream, stats=None):
     """Stream parsed citation records from a PubMed XML byte stream.
 
     Matches the wrapper, not MedlineCitation, because the doi/pmcid
@@ -433,6 +444,15 @@ def iter_citations(stream):
             continue
         try:
             rec = _parse_article(elem)
+            if rec is None:
+                # the titleless skip class: counted in stats (passed by
+                # main; never a silent drop), elem cleared by the finally.
+                if stats is not None:
+                    stats["titleless"] += 1
+                    if len(stats["titleless_pmids"]) < 10:
+                        stats["titleless_pmids"].append(
+                            elem.findtext("MedlineCitation/PMID") or "?")
+                continue
             if rec["pmid"] in seen:
                 raise ValueError(
                     "duplicate PMID %s within one stream (trusted source, aborting)"
@@ -545,10 +565,12 @@ def main(argv=None):
 
     seen = distinct = dupes = writes = skips = edges = dangling = authors = 0
     qualedges = qdangling = 0
+    titleless_stats = {"titleless": 0, "lesspmids": []}
+    titleless_stats = {"titleless": 0, "titleless_pmids": []}
     run_pmids = set()
     for path, lo, hi, n in files:
         with _open_stream(path) as stream:
-            for rec in iter_citations(stream):
+            for rec in iter_citations(stream, titleless_stats):
                 seen += 1
                 if rec["pmid"] in run_pmids:
                     # cross-bucket duplicate: EXPECTED (multi-date records
@@ -604,6 +626,13 @@ def main(argv=None):
         print("  WARNING: %d qualifier edges reference a qualifier UI not in "
               "^entity(\"mesh\",...): edges kept (fail-closed at the query "
               "choke point); check the MeSH load (qual{release}.xml)" % qdangling)
+    if titleless_stats["titleless"]:
+        print("  WARNING: %d titleless records SKIPPED, not loaded (in-flight "
+              "publisher records, <ArticleTitle/> empty - a title is the work "
+              "node's core value; never a silent drop, the daily update files "
+              "complete them; first: %s)"
+              % (titleless_stats["titleless"],
+                 ", ".join(titleless_stats["titleless_pmids"])))
     print("  rate: %.0f/s over %.1fs" % (rate, elapsed))
     return 0
 

@@ -256,12 +256,28 @@ def test_unknown_status_aborts():
     _expect_value_error(lambda: list(mod.iter_citations(io.BytesIO(bad))), "unknown MedlineCitation Status")
 
 
-def test_empty_title_aborts():
+def test_titleless_records_skip_counted():
+    # Live-verified Dec 17 2026 (the n1334 capacity probe): in-flight
+    # publisher records can carry <ArticleTitle/> empty (14 of 4,989 in
+    # n1334, all Publisher-status). They are a counted-and-warned SKIP
+    # class (the dangling-descriptor precedent): never loaded (a title is
+    # the work node's core value), never a silent drop - stats carry the
+    # count and the first PMIDs for the run summary warning.
     mod = _loader()
-    bad = (b"<PubmedArticleSet><PubmedArticle><MedlineCitation Status=\"MEDLINE\">"
-           b"<PMID>123</PMID><Article><ArticleTitle></ArticleTitle></Article>"
-           b"</MedlineCitation></PubmedArticle></PubmedArticleSet>")
-    _expect_value_error(lambda: list(mod.iter_citations(io.BytesIO(bad))), "empty ArticleTitle")
+    rec = (b"<PubmedArticleSet>"
+           b"<PubmedArticle><MedlineCitation Status=\"MEDLINE\">"
+           b"<PMID>111</PMID><Article><ArticleTitle>Real</ArticleTitle></Article>"
+           b"</MedlineCitation></PubmedArticle>"
+           b"<PubmedArticle><MedlineCitation Status=\"Publisher\">"
+           b"<PMID>41605783</PMID><Article><ArticleTitle/></Article>"
+           b"</MedlineCitation></PubmedArticle>"
+           b"</PubmedArticleSet>")
+    stats = {"titleless": 0, "titleless_pmids": []}
+    got = list(mod.iter_citations(io.BytesIO(rec), stats))
+    assert len(got) == 1
+    assert got[0]["pmid"] == "111"
+    assert stats["titleless"] == 1
+    assert stats["titleless_pmids"] == ["41605783"]
 
 
 def test_duplicate_pmid_within_stream_aborts():
