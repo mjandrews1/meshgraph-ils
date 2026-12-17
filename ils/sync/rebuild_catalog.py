@@ -87,6 +87,7 @@ Environment: same contract as rebuild.py / the daemon (ydb_dist,
 ydb_gbldir, ydb_routines, optional TNT_HOST/TNT_PORT/TNT_USER/TNT_PASS
 defaulting to the guest loopback posture).
 """
+import argparse
 import os
 import sys
 import time
@@ -115,6 +116,12 @@ MESH_FAMILY = "mesh"
 MESH_TREE_SPACE = "mesh_tree"
 LOAD_GLOBAL = "^load"
 BATCH_SIZE = 1000
+HEARTBEAT_EVERY = 500000   # the eye watch (Dec 17 2026 PI ruling):
+                           # flush-boundary progress lines on stderr, one
+                           # per HEARTBEAT_EVERY rows; --quiet suppresses
+                           # them (scripted runs). Must stay >= BATCH_SIZE
+                           # so one flush crosses at most one boundary.
+_QUIET = False
 
 TNT_HOST = os.environ.get("TNT_HOST", "127.0.0.1")
 TNT_PORT = int(os.environ.get("TNT_PORT", "3301"))
@@ -150,6 +157,8 @@ class _Flush:
         self.rows = []
         self.written = 0
         self.warned = False
+        self.next_beat = HEARTBEAT_EVERY
+        self.beat_t0 = time.monotonic()
 
     def add(self, tup):
         self.rows.append(tup)
@@ -174,6 +183,14 @@ class _Flush:
             for r in rows:
                 self.tnt.replace(self.space, r)
         self.written += len(rows)
+        if not _QUIET and self.written >= self.next_beat:
+            # the eye watch: a watching operator sees progress and rate;
+            # a stall shows as silence; --quiet for scripted runs.
+            print("heartbeat %s %d rows (%.1fs)"
+                  % (self.space, self.written,
+                     time.monotonic() - self.beat_t0),
+                  file=sys.stderr)
+            self.next_beat += HEARTBEAT_EVERY
 
 
 def _attr(subs):
@@ -456,6 +473,15 @@ def rebuild_mesh_trees(flush, version):
 
 
 def main() -> int:
+    ap = argparse.ArgumentParser(
+        description="Rebuild the catalog+serving projections from "
+        "globals (fail-stopped, epoch pause).")
+    ap.add_argument("--quiet", action="store_true",
+                    help="suppress heartbeat progress lines "
+                         "(scripted runs)")
+    args = ap.parse_args()
+    global _QUIET
+    _QUIET = args.quiet
     started = time.time()
     # Fail-before-mutation gate: the wire must answer. (No release gate
     # here - see module docstring for the recorded decision.)

@@ -55,6 +55,7 @@ Environment: same contract as the daemon (ydb_dist, ydb_gbldir,
 ydb_routines, optional TNT_HOST/TNT_PORT/TNT_USER/TNT_PASS defaulting to
 the guest loopback posture; see /etc/ils/sync.env and tests/conftest.py).
 """
+import argparse
 import os
 import sys
 import time
@@ -69,6 +70,10 @@ LOAD_GLOBAL = "^load"
 PAUSE_GLOBAL = "^syncCtl"
 PAUSE_SUB = "pause"
 SPACE = "mesh_desc"
+HEARTBEAT_EVERY = 100000   # the eye watch (Dec 17 2026 PI ruling): one
+                           # stderr line per HEARTBEAT_EVERY rows;
+                           # --quiet suppresses them (scripted runs).
+_QUIET = False
 
 TNT_HOST = os.environ.get("TNT_HOST", "127.0.0.1")
 TNT_PORT = int(os.environ.get("TNT_PORT", "3301"))
@@ -89,7 +94,28 @@ def release_in_force() -> str:
     return v.decode("utf-8")
 
 
+def _beat(scanned, started, label=SPACE):
+    """The eye watch (Dec 17 2026 PI ruling): one stderr line per
+    HEARTBEAT_EVERY rows when not quiet; the caller invokes it per row
+    and it decides. A watching operator sees progress and rate; a stall
+    shows as silence; --quiet for scripted runs."""
+    if _QUIET or scanned % HEARTBEAT_EVERY:
+        return False
+    print("heartbeat %s %d rows (%.1fs)"
+          % (label, scanned, time.time() - started), file=sys.stderr)
+    return True
+
+
 def main() -> int:
+    ap = argparse.ArgumentParser(
+        description="Rebuild the mesh_desc projection from globals "
+        "(fail-stopped, epoch pause).")
+    ap.add_argument("--quiet", action="store_true",
+                    help="suppress heartbeat progress lines "
+                         "(scripted runs)")
+    args = ap.parse_args()
+    global _QUIET
+    _QUIET = args.quiet
     started = time.time()
     # Fail-before-mutation gates: version first, then the wire.
     version = release_in_force()
@@ -117,6 +143,7 @@ def main() -> int:
             value = v.decode("utf-8") if v is not None else ""
             tnt.replace(SPACE, (dui, version, value))
             scanned += 1
+            _beat(scanned, started)
     except Exception:
         # Fail-stopped: the pause is LEFT SET on purpose.
         traceback.print_exc()
