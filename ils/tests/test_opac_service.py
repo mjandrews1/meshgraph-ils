@@ -145,9 +145,16 @@ def _stub_data():
         + [("w%04d" % i, "DCAP", "2026", "", "medline_indexed", "", "")
            for i in range(1001)]
         + [("w0001", "DCAP", "2026", "Q000379", "medline_indexed", "minor", "")],
+        # citation rows carry the BINDING 6-field shape (work_id, title,
+        # year, indexing_status, abs_ptr, first_author - the Dec 16 2026
+        # first_author slice). Found live Dec 17 2026: these rows were
+        # stale 5-field tuples and 4 facet tests failed 500 on the
+        # first full service-suite run after that slice - the stub now
+        # matches the contract, and test_facet_version_default_and_explicit
+        # asserts the join verbatim so this cannot silently go stale again.
         "citation": [
-            ("w1", "Title One", "2026", "medline_indexed", ""),
-            ("w2", "Title Two", "", "catalog_indexed", ""),
+            ("w1", "Title One", "2026", "medline_indexed", "", "Author One"),
+            ("w2", "Title Two", "", "catalog_indexed", "", ""),
         ],
         "serial": [
             ("1234-5678", "Journal of Tests"),
@@ -340,6 +347,11 @@ def test_facet_default_population_is_indexed_fail_closed(base_url):
 def test_facet_version_default_and_explicit(base_url):
     _, obj, _ = _jget(base_url, "/opac/facet/D000001")
     assert obj["version"] == "2026"  # latest loaded, not 2025
+    # the first_author join (Dec 16 2026 slice), asserted VERBATIM from
+    # the citation tuple: carried, never invented (empty stays empty).
+    fa = {r["work_id"]: r["first_author"] for r in obj["results"]}
+    assert fa.get("w1") == "Author One", obj
+    assert fa.get("w2") == "", obj
     _, obj, _ = _jget(base_url, "/opac/facet/D000001?version=2025")
     assert obj["version"] == "2025"
     assert {r["work_id"] for r in obj["results"]} == {"w1"}
