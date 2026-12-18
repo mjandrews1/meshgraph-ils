@@ -51,8 +51,8 @@ def make_handler(reader):
         disable_nagle_algorithm = True
 
         def do_GET(self):
-            segs = [unquote(s) for s in urlsplit(self.path).split("/")
-                    if s]
+            segs = [unquote(s) for s in
+                    urlsplit(self.path).path.split("/") if s]
             if len(segs) == 2 and segs[0] == "abs":
                 wid = segs[1]
                 status, obj = 200, {"work_id": wid,
