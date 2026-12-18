@@ -27,10 +27,15 @@ capture honestly before any slice is committed:
 
 INPUT: the staged PubMed bucket evidence files (--dir, default
 /var/lib/ils/data/pubmed) - the same evidence the loader measured at
-~420MB BECAUSE of the ReferenceList subtrees; NOTHING is fetched. Every
-file in --dir is sniffed (gzip magic -> stream-decompress, the mesh
-loader's _open_text contract) and parsed with the same streaming
-iterparse + elem.clear() discipline.
+~420MB BECAUSE of the ReferenceList subtrees; NOTHING is fetched. Only
+bucket-shaped names are globbed (*.xml, *.xml.gz - the first live run
+taught the lesson: the dir also carries companions/sidecars that are
+NOT XML and a bare * glob died on the second file), every file is
+sniffed (gzip magic -> stream-decompress), parsed with the streaming
+iterparse + elem.clear() discipline, and WRAPPED: a file that fails to
+parse is NAMED, its partial record count kept, and the census continues
+(name-and-skip, never abort - the absent-is-an-answer doctrine; the
+skipped list prints in the summary).
 
 Cross-bucket duplicate records (~300 expected, the original fetch's
 date-bucket overlap) dedupe by PMID, counted, never aborted (the
@@ -143,20 +148,15 @@ def census_record(record, out):
         for c in cited:
             out["cited_all"].add(c)
         out["cited_rows"].extend(cited)
-        yk = year if year else "unknown"
-        yr = out["per_year"].setdefault(yk, {"records": 0, "with_refs": 0,
-                                             "refs": 0, "pmid_refs": 0})
-        yr["records"] += 1
+    yk = year if year else "unknown"
+    yr = out["per_year"].setdefault(yk, {"records": 0, "with_refs": 0,
+                                         "refs": 0, "pmid_refs": 0})
+    yr["records"] += 1
+    if refs:
+        out["records_with_refs"] += 1
         yr["with_refs"] += 1
         yr["refs"] += refs
         yr["pmid_refs"] += with_pmid
-    else:
-        yk = year if year else "unknown"
-        yr = out["per_year"].setdefault(yk, {"records": 0, "with_refs": 0,
-                                             "refs": 0, "pmid_refs": 0})
-        yr["records"] += 1
-    if refs:
-        out["records_with_refs"] += 1
 
 
 def main(argv=None):
@@ -168,37 +168,51 @@ def main(argv=None):
                     help="per-year coverage TSV (default: stdout only)")
     args = ap.parse_args(argv)
 
-    files = sorted(
-        f for f in glob.glob(os.path.join(args.dir, "*"))
+    # bucket-shaped names only (the first live run found companions in
+    # the dir; a bare * glob died on a non-XML second file)
+    files = sorted(set(
+        f for pat in ("*.xml", "*.xml.gz")
+        for f in glob.glob(os.path.join(args.dir, pat))
         if os.path.isfile(f)
-    )
+    ))
     if not files:
         print("NO INPUT FILES in %s (absent = an empty answer here, "
               "never an error - check --dir)" % args.dir)
         return 0
-    print("input: %d file(s) in %s" % (len(files), args.dir), flush=True)
+    print("input: %d bucket file(s) in %s" % (len(files), args.dir),
+          flush=True)
 
     out = {
         "records": 0, "records_with_refs": 0, "records_no_pmid": 0,
         "refs_total": 0, "refs_with_cited_pmid": 0, "refs_doi_only": 0,
         "refs_bare": 0, "refs_empty": 0, "refs_doi_any": 0,
-        "pmids": set(), "seen": set(), "dupes": 0,
+        "seen": set(), "dupes": 0,
         "cited_all": set(), "cited_rows": [],
         "per_year": {},
     }
+    skipped = []
     t0 = time.time()
     for path in files:
         n = 0
-        with _open_text(path) as fh:
-            for event, elem in ET.iterparse(fh, events=("end",)):
-                if elem.tag == "PubmedArticle":
-                    census_record(elem, out)
-                    n += 1
-                    elem.clear()
-                    if n % 2000 == 0:
-                        print("  %s: %d records (%.1fs)"
-                              % (os.path.basename(path), n,
-                                 time.time() - t0), flush=True)
+        try:
+            with _open_text(path) as fh:
+                for event, elem in ET.iterparse(fh, events=("end",)):
+                    if elem.tag == "PubmedArticle":
+                        census_record(elem, out)
+                        n += 1
+                        elem.clear()
+                        if n % 2000 == 0:
+                            print("  %s: %d records (%.1fs)"
+                                  % (os.path.basename(path), n,
+                                     time.time() - t0), flush=True)
+        except Exception as exc:
+            # name-and-skip, never abort: the file is named, its partial
+            # records kept, the census continues; the skip prints here
+            # AND in the summary (the absent-is-an-answer doctrine)
+            skipped.append((os.path.basename(path), n, str(exc)[:90]))
+            print("  FILE SKIPPED (partial %d records kept): %s -- %s"
+                  % (n, os.path.basename(path), str(exc)[:90]), flush=True)
+            continue
         print("  file done: %s (%d records)" % (os.path.basename(path), n),
               flush=True)
 
@@ -230,6 +244,11 @@ def main(argv=None):
           "(doi-any %d)" % (out["refs_doi_only"], out["refs_doi_any"]))
     print("  refs bare strings (citation-matching stratum): %d "
           "(empty elements %d)" % (out["refs_bare"], out["refs_empty"]))
+    if skipped:
+        print("  SKIPPED FILES (kept out of the census, named for the "
+              "record):")
+        for name, n, err in skipped:
+            print("    %s (partial %d records) -- %s" % (name, n, err))
 
     print("\nTHE PER-YEAR PROFILE (records / with-refs / refs / pmid-refs):")
     for yk in sorted(out["per_year"]):
