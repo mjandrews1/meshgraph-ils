@@ -215,6 +215,25 @@ def test_absent_citation_is_empty_not_error(client):
     assert r.json()["results"] == []
 
 
+def test_abstract_route_answers_shape(client):
+    """Tier 3 wire shape (Dec 18 2026): the abstract relay answers 200
+    with the work_id echoed; the text may honestly be EMPTY until the
+    abstracts load runs (shape first, content after the load)."""
+    r0 = client.get("/opac/facet/D009157")
+    assert r0.status_code == 200, r0.text
+    rows = r0.json()["results"]
+    assert rows, "the live MG facet answered empty - corpus state?"
+    wid = rows[0]["work_id"]
+    r = client.get("/opac/abstract/" + wid)
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["work_id"] == wid
+    assert isinstance(body["abstract"], str)
+    r = client.get("/opac/abstract/NO_SUCH_WORK_ILSTEST")
+    assert r.status_code == 200, "absent = an empty answer, never 5xx"
+    assert r.json()["abstract"] == ""
+
+
 def test_result_window_is_hard_capped(client):
     """The runaway-search gate: no response may exceed the 100-row
     window (PI ruling Dec 14 2026; was 1000)."""

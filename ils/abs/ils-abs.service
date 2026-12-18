@@ -1,0 +1,16 @@
+[Unit]
+Description=MeshGraph ILS abstracts sidecar (loopback on-demand reader)
+After=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/meshgraph-ils
+ExecStart=/opt/meshgraph-ils/.venv/bin/python ils/abs/sidecar.py
+Restart=always
+RestartSec=5
+# The sidecar bootstraps its own YottaDB env (engine_access known-paths
+# probe): no env vars needed. Binds 127.0.0.1:8081 ONLY - the OPAC
+# proxies /opac/abstract/* through to it; nothing else ever reaches it.
+
+[Install]
+WantedBy=multi-user.target

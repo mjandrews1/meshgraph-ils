@@ -37,6 +37,13 @@ HEAD, deliberately, so the contract stays one verb):
       silently ignored); a well-formed but unknown number is an
       EMPTY 200 (absent subtree is an empty answer, never 5xx).
 
+  GET /opac/abstract/<work_id>
+      200 {"work_id": w, "abstract": "<text or empty>"} - the Tier 3
+      sidecar relay (the abstracts slice, Dec 18 2026: abstracts live
+      in the globals only, served on demand; NEVER projected). absent
+      = honest EMPTY; sidecar DOWN = 503 "abstracts unavailable" (an
+      unreachable shelf never masquerades as an empty one).
+
   GET /opac/citation/<work_id>
       200 {"work_id": w, "results": [{ "work_id", "title", "year",
            "indexing_status", "first_author", "byline", "doi",
@@ -466,6 +473,32 @@ def facet(db, dui, version, status, qual=""):
     }
 
 
+def abstract(work_id):
+    """GET /opac/abstract/<work_id>: the sidecar relay (Tier 3).
+
+    The abstracts slice (Dec 18 2026): one on-demand read relayed from
+    the loopback sidecar (ILS_ABS_SIDECAR, default
+    http://127.0.0.1:8081) - abstracts live in the globals only and
+    are never projected. ABSENT vs UNAVAILABLE, the honest line: the
+    sidecar answers 200 with "" when the work carries no abstract (an
+    honest EMPTY, the descriptor-lookup convention), but if the sidecar
+    itself is DOWN the answer is 503 {"error": "abstracts unavailable"}
+    (the projection-unavailable posture). The env is read at CALL time
+    so tests and deploys can retarget without reimport.
+    """
+    import urllib.request
+    base = os.environ.get("ILS_ABS_SIDECAR", "http://127.0.0.1:8081")
+    url = "%s/abs/%s" % (base.rstrip("/"),
+                         urllib.parse.quote(work_id, safe=""))
+    try:
+        with urllib.request.urlopen(url, timeout=2) as r:
+            body = json.loads(r.read().decode("utf-8"))
+    except (OSError, ValueError):
+        return 503, {"error": "abstracts unavailable"}
+    return 200, {"work_id": body.get("work_id", work_id),
+                 "abstract": body.get("abstract", "")}
+
+
 def citation(db, work_id):
     """GET /opac/citation/<work_id>: one work's projected record.
 
@@ -655,6 +688,8 @@ def route(path_and_query, auth_header):
                     _one(qs, "status"), _one(qs, "qual"))
     if len(segs) == 3 and segs[0] == "opac" and segs[1] == "citation":
         return citation(db, segs[2])
+    if len(segs) == 3 and segs[0] == "opac" and segs[1] == "abstract":
+        return abstract(segs[2])
     if len(segs) == 3 and segs[0] == "opac" and segs[1] == "serial":
         return serial(db, segs[2])
     if (len(segs) == 4 and segs[0] == "staff" and segs[1] == "space"

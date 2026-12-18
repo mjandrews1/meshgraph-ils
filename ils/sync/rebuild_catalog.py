@@ -237,7 +237,12 @@ def rebuild_citations(flush):
         byline = "; ".join(names)
         doi = _attr((WORK_FAMILY, wid, "doi"))
         pmcid = _attr((WORK_FAMILY, wid, "pmcid"))
-        flush.add((wid, title, year, status, "", first_author,
+        # abs_ptr (the abstracts slice, Dec 18 2026): the pointer goes
+        # live - the work id when ^entity("abstract", wid) exists, ""
+        # when none (the text itself is never projected).
+        abs_ptr = wid if yottadb.data(
+            ENTITY_GLOBAL, ("abstract", wid)) else ""
+        flush.add((wid, title, year, status, abs_ptr, first_author,
                   byline, doi, pmcid))
         scanned += 1
     flush.flush()

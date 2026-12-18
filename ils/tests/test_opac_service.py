@@ -154,7 +154,9 @@ def _stub_data():
         # now matches the contract, and the citation/facet tests assert
         # the fields verbatim so this cannot silently go stale again.
         "citation": [
-            ("w1", "Title One", "2026", "medline_indexed", "",
+            # w1 carries abs_ptr "w1" (the abstracts-slice pointer: the
+            # work id when ^entity("abstract", wid) exists, "" when none)
+            ("w1", "Title One", "2026", "medline_indexed", "w1",
              "Author One", "Author One; Author Two", "10.1/ils", "PMC1"),
             ("w2", "Title Two", "", "catalog_indexed", "", "", "", "", ""),
         ],
@@ -372,6 +374,7 @@ def test_citation_route_serves_projected_record(base_url):
     assert r["year"] == "2026"
     assert r["indexing_status"] == "medline_indexed"
     assert r["first_author"] == "Author One"
+    assert r["abs_ptr"] == "w1", obj  # the abstracts-slice pointer
     assert r["byline"] == "Author One; Author Two", obj
     assert r["doi"] == "10.1/ils", obj
     assert r["pmcid"] == "PMC1", obj
@@ -387,6 +390,43 @@ def test_absent_citation_is_empty_not_error(base_url):
     assert status == 200
     assert obj["work_id"] == "nosuchwork"
     assert obj["results"] == []
+
+
+def test_abstract_proxy_honest_empty_vs_unavailable(base_url):
+    """Tier 3 (Dec 18 2026): /opac/abstract relays the loopback sidecar
+    - an honest EMPTY when the work carries no abstract, a 503 when the
+    sidecar is DOWN (an unreachable shelf must not masquerade as an
+    empty one). The sidecar runs here on an ephemeral port with a stub
+    reader (the engine-free seam)."""
+    import os
+    import threading
+    from http.server import ThreadingHTTPServer
+    from ils.abs.sidecar import make_handler
+    srv = ThreadingHTTPServer(
+        ("127.0.0.1", 0),
+        make_handler(lambda w: "fake abstract" if w == "w1" else ""))
+    th = threading.Thread(target=srv.serve_forever, daemon=True)
+    th.start()
+    old = os.environ.get("ILS_ABS_SIDECAR")
+    try:
+        os.environ["ILS_ABS_SIDECAR"] = "http://127.0.0.1:%d" % (
+            srv.server_address[1],)
+        status, obj, _ = _jget(base_url, "/opac/abstract/w1")
+        assert status == 200
+        assert obj == {"work_id": "w1", "abstract": "fake abstract"}
+        status, obj, _ = _jget(base_url, "/opac/abstract/nosuchwork")
+        assert status == 200
+        assert obj["abstract"] == ""
+        os.environ["ILS_ABS_SIDECAR"] = "http://127.0.0.1:1"  # dead
+        status, obj, _ = _jget(base_url, "/opac/abstract/w1")
+        assert status == 503
+        assert obj == {"error": "abstracts unavailable"}
+    finally:
+        srv.shutdown()
+        if old is None:
+            os.environ.pop("ILS_ABS_SIDECAR", None)
+        else:
+            os.environ["ILS_ABS_SIDECAR"] = old
     _, obj, _ = _jget(base_url, "/opac/facet/D000001?version=2025")
     assert obj["version"] == "2025"
     assert {r["work_id"] for r in obj["results"]} == {"w1"}

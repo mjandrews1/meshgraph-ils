@@ -206,6 +206,9 @@ def _select_prefix(space, prefix, key_len):
     return out
 
 
+ABS_FAMILY = "abstract"
+
+
 def _project_citation(work_id):
     """Reconcile one work's citation tuple against ^entity truth."""
     if yottadb.data(ENTITY_GLOBAL, (WORK_FAMILY, work_id)) == 0:
@@ -242,7 +245,13 @@ def _project_citation(work_id):
     byline = "; ".join(names)
     doi = _work_attr(work_id, "doi")
     pmcid = _work_attr(work_id, "pmcid")
-    tnt.replace(CITATION_SPACE, (work_id, title, year, status, "",
+    # abs_ptr (the abstracts slice, Dec 18 2026): the POINTER semantics
+    # go live - the work id when ^entity("abstract", <wid>) exists (the
+    # sidecar's key), "" when none. The TEXT is never projected (the
+    # capacity sentence); readers-never-new-truth.
+    abs_ptr = work_id if yottadb.data(
+        ENTITY_GLOBAL, (ABS_FAMILY, work_id)) else ""
+    tnt.replace(CITATION_SPACE, (work_id, title, year, status, abs_ptr,
                                  first_author, byline, doi, pmcid))
 
 
@@ -422,6 +431,17 @@ def sync_pass() -> int:
                 log.exception("serial projection failed at seq %d "
                               "(id %s); holding checkpoint at %d",
                               seq, node_id, applied)
+                break
+        elif family == ABS_FAMILY:
+            # the abstracts slice (Dec 18 2026): an abstract write
+            # re-projects that work's citation (the abs_ptr fill); the
+            # text itself is never projected - the sidecar reads it.
+            try:
+                _project_citation(node_id)
+            except Exception:
+                log.exception("abstract-family citation projection "
+                              "failed at seq %d (id %s); holding "
+                              "checkpoint at %d", seq, node_id, applied)
                 break
         # Unknown families: skipped by design (late projections backfill
         # via rebuild-from-globals, not replay).
