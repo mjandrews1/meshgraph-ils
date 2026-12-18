@@ -223,8 +223,27 @@ def _project_citation(work_id):
     first_author = a1.decode("utf-8").split("~", 1)[0] if a1 is not None else ""
     # abs_ptr stays "" until the abstracts slice (capacity model:
     # abstracts are never in memtx at full scale).
+    # byline + doi + pmcid (Dec 18 2026 PI ruling, Mark, citation
+    # view Phase A+B): the FULL verbatim byline - authors 1..n, name
+    # parts before the tilde, "; "-joined, "" when none - plus the
+    # record-carried doi/pmcid (Tier 1 link fields). Evidence, never
+    # identity, never invented (an absent attribute is "").
+    names = []
+    n = ""
+    while True:
+        try:
+            n = yottadb.subscript_next(
+                ENTITY_GLOBAL, (WORK_FAMILY, work_id, "author", n))
+        except yottadb.YDBNodeEnd:
+            break
+        v = yottadb.get(ENTITY_GLOBAL, (WORK_FAMILY, work_id, "author", n))
+        if v is not None:
+            names.append(v.decode("utf-8").split("~", 1)[0])
+    byline = "; ".join(names)
+    doi = _work_attr(work_id, "doi")
+    pmcid = _work_attr(work_id, "pmcid")
     tnt.replace(CITATION_SPACE, (work_id, title, year, status, "",
-                                 first_author))
+                                 first_author, byline, doi, pmcid))
 
 
 def _work_attr(work_id, name):

@@ -183,6 +183,38 @@ def test_facet_qual_narrows_never_widens(client):
         assert got <= base_got, "qual filter must narrow, never widen"
 
 
+def test_citation_route_answers_live_work(client):
+    """Citation view Phase A+B (Dec 18 2026 PI ruling): SELF-ANCHORED
+    live test - the facet's first row names a real work; the citation
+    route must answer that work with a record whose headline fields
+    match the facet's own projection of the same work."""
+    r = client.get("/opac/facet/D009157")
+    assert r.status_code == 200, r.text
+    rows = r.json()["results"]
+    assert rows, "the live MG facet answered empty - corpus state?"
+    wid = rows[0]["work_id"]
+    c = client.get("/opac/citation/" + wid)
+    assert c.status_code == 200, c.text
+    body = c.json()
+    assert body["work_id"] == wid
+    assert len(body["results"]) == 1, body
+    rec = body["results"][0]
+    assert rec["work_id"] == wid
+    assert rec["title"] == rows[0]["title"]
+    assert rec["first_author"] == rows[0]["first_author"]
+    assert rec["year"] == rows[0]["year"]
+    # Phase B fields present (possibly empty - absent is honest "")
+    for f in ("byline", "doi", "pmcid"):
+        assert f in rec, f
+    assert isinstance(rec["descriptors"], list)
+
+
+def test_absent_citation_is_empty_not_error(client):
+    r = client.get("/opac/citation/NO_SUCH_WORK_ILSTEST")
+    assert r.status_code == 200, "absent work is an empty answer, never 5xx"
+    assert r.json()["results"] == []
+
+
 def test_result_window_is_hard_capped(client):
     """The runaway-search gate: no response may exceed the 100-row
     window (PI ruling Dec 14 2026; was 1000)."""

@@ -200,7 +200,8 @@ def _attr(subs):
 
 def rebuild_citations(flush):
     """One citation tuple per ^entity("work", id): (id, title, year,
-    indexing_status, "", first_author). Valueless nodes (children only)
+    indexing_status, "", first_author, byline, doi, pmcid). Valueless
+    nodes (children only)
     get title "" - the same per-id truth contract as the mesh walk.
     first_author (Dec 16 2026 PI ruling, Mark): the VERBATIM author-1
     byline, name part before the tilde, "" when no authors - evidence,
@@ -219,7 +220,25 @@ def rebuild_citations(flush):
         status = _attr((WORK_FAMILY, wid, "indexing_status"))
         a1 = yottadb.get(ENTITY_GLOBAL, (WORK_FAMILY, wid, "author", "1"))
         first_author = a1.decode("utf-8").split("~", 1)[0] if a1 is not None else ""
-        flush.add((wid, title, year, status, "", first_author))
+        # byline + doi + pmcid (Dec 18 2026 PI ruling, Phase A+B): the
+        # FULL verbatim byline, authors 1..n name parts before the
+        # tilde, "; "-joined, "" when none; doi/pmcid record-carried.
+        names = []
+        n = ""
+        while True:
+            try:
+                n = yottadb.subscript_next(
+                    ENTITY_GLOBAL, (WORK_FAMILY, wid, "author", n))
+            except yottadb.YDBNodeEnd:
+                break
+            v = yottadb.get(ENTITY_GLOBAL, (WORK_FAMILY, wid, "author", n))
+            if v is not None:
+                names.append(v.decode("utf-8").split("~", 1)[0])
+        byline = "; ".join(names)
+        doi = _attr((WORK_FAMILY, wid, "doi"))
+        pmcid = _attr((WORK_FAMILY, wid, "pmcid"))
+        flush.add((wid, title, year, status, "", first_author,
+                  byline, doi, pmcid))
         scanned += 1
     flush.flush()
     return scanned

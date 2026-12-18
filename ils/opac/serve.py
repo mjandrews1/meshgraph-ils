@@ -37,6 +37,15 @@ HEAD, deliberately, so the contract stays one verb):
       silently ignored); a well-formed but unknown number is an
       EMPTY 200 (absent subtree is an empty answer, never 5xx).
 
+  GET /opac/citation/<work_id>
+      200 {"work_id": w, "results": [{ "work_id", "title", "year",
+           "indexing_status", "first_author", "byline", "doi",
+           "pmcid", "descriptors": [{"dui","version","status"}] }]}
+      ONE projected record per PK get + the work's bare mesh_edge
+      rows as chips (citation view Phase A+B, Dec 18 2026 PI ruling,
+      Mark). absent work_id = EMPTY 200, never an error (the
+      descriptor-lookup convention).
+
   GET /opac/facet/<dui>[?version=][&status=][&qual=<QUI>]
       200 {"dui": d, "version": v, "status_filter": s,
            "qual_filter": q, "results": [{"work_id","status"}]}
@@ -457,6 +466,35 @@ def facet(db, dui, version, status, qual=""):
     }
 
 
+def citation(db, work_id):
+    """GET /opac/citation/<work_id>: one work's projected record.
+
+    Citation view Phase A+B (Dec 18 2026 PI ruling, Mark): one PK get
+    on the citation space + one mesh_edge prefix scan for the work's
+    BARE descriptor rows (the Tier 1 chips; qualifier rows never
+    surface - the facet's one-row-per-descriptor shape). The byline
+    is the FULL verbatim byline (evidence, not identity; the
+    linking-records slice owns canonical identities); doi and pmcid
+    are the record-carried Tier 1 link fields, "" when absent -
+    outbound links are built by the CLIENT from these fields, never
+    invented here. Absent work_id is an EMPTY 200, never an error
+    (the descriptor-lookup convention: absent = an empty answer).
+    """
+    rows = _rows(db.select(CITATION_SPACE, (work_id,)))
+    if not rows:
+        return 200, {"work_id": work_id, "results": []}
+    t = rows[0]
+    edges = _rows(db.select(MESH_EDGE_SPACE, (work_id,)))
+    descriptors = [{"dui": e[1], "version": e[2], "status": e[4]}
+                   for e in edges if e[3] == ""]
+    return 200, {"work_id": work_id, "results": [{
+        "work_id": t[0], "title": t[1], "year": t[2],
+        "indexing_status": t[3], "abs_ptr": t[4],
+        "first_author": t[5], "byline": t[6], "doi": t[7],
+        "pmcid": t[8], "descriptors": descriptors,
+    }]}
+
+
 def serial(db, form):
     """GET /opac/serial/<form>: direct hit, else ISSN redirect, else 404."""
     rows = _rows(db.select(SERIAL_SPACE, (form,)))
@@ -615,6 +653,8 @@ def route(path_and_query, auth_header):
     if len(segs) == 3 and segs[0] == "opac" and segs[1] == "facet":
         return facet(db, segs[2], _one(qs, "version"),
                     _one(qs, "status"), _one(qs, "qual"))
+    if len(segs) == 3 and segs[0] == "opac" and segs[1] == "citation":
+        return citation(db, segs[2])
     if len(segs) == 3 and segs[0] == "opac" and segs[1] == "serial":
         return serial(db, segs[2])
     if (len(segs) == 4 and segs[0] == "staff" and segs[1] == "space"

@@ -145,16 +145,18 @@ def _stub_data():
         + [("w%04d" % i, "DCAP", "2026", "", "medline_indexed", "", "")
            for i in range(1001)]
         + [("w0001", "DCAP", "2026", "Q000379", "medline_indexed", "minor", "")],
-        # citation rows carry the BINDING 6-field shape (work_id, title,
-        # year, indexing_status, abs_ptr, first_author - the Dec 16 2026
-        # first_author slice). Found live Dec 17 2026: these rows were
+        # citation rows carry the BINDING 9-field shape (work_id, title,
+        # year, indexing_status, abs_ptr, first_author, byline, doi,
+        # pmcid - the Dec 16 2026 first_author slice + the Dec 18 2026
+        # Phase A+B widening). Found live Dec 17 2026: these rows were
         # stale 5-field tuples and 4 facet tests failed 500 on the
-        # first full service-suite run after that slice - the stub now
-        # matches the contract, and test_facet_version_default_and_explicit
-        # asserts the join verbatim so this cannot silently go stale again.
+        # first full service-suite run after the Dec 16 slice - the stub
+        # now matches the contract, and the citation/facet tests assert
+        # the fields verbatim so this cannot silently go stale again.
         "citation": [
-            ("w1", "Title One", "2026", "medline_indexed", "", "Author One"),
-            ("w2", "Title Two", "", "catalog_indexed", "", ""),
+            ("w1", "Title One", "2026", "medline_indexed", "",
+             "Author One", "Author One; Author Two", "10.1/ils", "PMC1"),
+            ("w2", "Title Two", "", "catalog_indexed", "", "", "", "", ""),
         ],
         "serial": [
             ("1234-5678", "Journal of Tests"),
@@ -352,6 +354,39 @@ def test_facet_version_default_and_explicit(base_url):
     fa = {r["work_id"]: r["first_author"] for r in obj["results"]}
     assert fa.get("w1") == "Author One", obj
     assert fa.get("w2") == "", obj
+
+
+def test_citation_route_serves_projected_record(base_url):
+    """Citation view Phase A+B (Dec 18 2026 PI ruling): one PK get,
+    the 9-field projected record with the FULL verbatim byline and the
+    Tier 1 link fields, plus the work's bare descriptor rows as
+    chips. Asserted VERBATIM against the stub's binding 9-field rows
+    (the stale-stub lesson: the fixture carries the contract)."""
+    status, obj, _ = _jget(base_url, "/opac/citation/w1")
+    assert status == 200
+    rows = obj["results"]
+    assert len(rows) == 1, obj
+    r = rows[0]
+    assert r["work_id"] == "w1"
+    assert r["title"] == "Title One"
+    assert r["year"] == "2026"
+    assert r["indexing_status"] == "medline_indexed"
+    assert r["first_author"] == "Author One"
+    assert r["byline"] == "Author One; Author Two", obj
+    assert r["doi"] == "10.1/ils", obj
+    assert r["pmcid"] == "PMC1", obj
+    assert {"dui": "D000001", "version": "2026",
+            "status": "medline_indexed"} in r["descriptors"], obj
+    assert all(d["dui"] for d in r["descriptors"])
+
+
+def test_absent_citation_is_empty_not_error(base_url):
+    """The descriptor-lookup convention, extended to the citation
+    route: an absent work_id is an EMPTY 200, never an error."""
+    status, obj, _ = _jget(base_url, "/opac/citation/nosuchwork")
+    assert status == 200
+    assert obj["work_id"] == "nosuchwork"
+    assert obj["results"] == []
     _, obj, _ = _jget(base_url, "/opac/facet/D000001?version=2025")
     assert obj["version"] == "2025"
     assert {r["work_id"] for r in obj["results"]} == {"w1"}
