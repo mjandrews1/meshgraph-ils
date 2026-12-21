@@ -181,8 +181,15 @@ def test_catalog_shapes_are_globals_faithful(tnt, ydb):
 
     rows = tnt.select(CITATION, ("PMID_",), iterator=ITERATOR_GE, limit=1)
     assert rows, "citation space has no PMID_ tuple - run the rebuild"
-    wid, title, year, status, abs_ptr = tuple(rows[0])
-    assert abs_ptr == "", "abs_ptr must stay empty until the abstracts slice"
+    row = tuple(rows[0])
+    assert len(row) == 9, "citation tuple must be the 9-field contract"
+    wid, title, year, status, abs_ptr = row[:5]
+    # abs_ptr is POINTER semantics (the abstracts slice, Dec 18
+    # 2026): the work id when ^entity("abstract", wid) exists, ""
+    # when none - globals-faithful, never a hardcoded empty.
+    has_abs = ydb.data("^entity", ("abstract", wid))
+    assert abs_ptr == (wid if has_abs else ""), \
+        "abs_ptr diverged from the abstract-pointer truth"
     t = ydb.get("^entity", ("work", wid))
     assert title == (t.decode("utf-8") if t is not None else ""), (
         "citation title diverged from ^entity truth"
@@ -235,9 +242,11 @@ def test_daemon_catalog_reconcile(tnt, ydb, daemon_mod):
         daemon_mod._project_mesh_edge(WID)
         daemon_mod._project_mesh_edge(WID2)
         assert tuple(tnt.select(CITATION, (WID,))[0]) == (
-            WID, "Ilstest Sentinel Title", "2026", "medline_indexed", "")
+            WID, "Ilstest Sentinel Title", "2026", "medline_indexed",
+            "", "", "", "", "")
         assert tuple(tnt.select(CITATION, (WID2,))[0]) == (
-            WID2, "Ilstest Marc Sentinel", "", "catalog_indexed", "")
+            WID2, "Ilstest Marc Sentinel", "", "catalog_indexed",
+            "", "", "", "", "")
         assert sorted(tuple(t) for t in _prefix(tnt, MESHEDGE, WID)) == [
             (WID, "D000001", "2026", "", "medline_indexed", "", ""),
             (WID, "D000001", "2026", "Q000000981",

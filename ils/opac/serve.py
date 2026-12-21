@@ -44,10 +44,11 @@ HEAD, deliberately, so the contract stays one verb):
       = honest EMPTY; sidecar DOWN = 503 "abstracts unavailable" (an
       unreachable shelf never masquerades as an empty one).
 
-  GET /opac/citation/<work_id>
+  GET /opac/citation/<work_id>[?meshsort=dn|az]
       200 {"work_id": w, "results": [{ "work_id", "title", "year",
            "indexing_status", "first_author", "byline", "doi",
-           "pmcid", "descriptors": [{"dui","version","status"}] }]}
+           "pmcid", "descriptors": [{"dn","dui","version","status","term"}],
+           "meshsort": "dn"|"az" }]}
       ONE projected record per PK get + the work's bare mesh_edge
       rows as chips (citation view Phase A+B, Dec 18 2026 PI ruling,
       Mark). absent work_id = EMPTY 200, never an error (the
@@ -505,7 +506,7 @@ def abstract(work_id):
                  "abstract": body.get("abstract", "")}
 
 
-def citation(db, work_id):
+def citation(db, work_id, meshsort=""):
     """GET /opac/citation/<work_id>: one work's projected record.
 
     Citation view Phase A+B (Dec 18 2026 PI ruling, Mark): one PK get
@@ -545,14 +546,56 @@ def citation(db, work_id):
     ("pubmed") and iCite inbound sightings ("icite") since the
     frontier walk - source-agnostic here, the tag lives in the
     engine's ^citeEdge value.
+
+    MeSH headings display (Dec 20 2026, Mark): the descriptor
+    chips carry dn + term. dn is the 1-based position in the
+    mesh_edge PK scan order (DUI then version - MeSH's canonical
+    UI order; the store has no per-citation source order, so
+    this IS the Dn, recorded honestly). Each chip joins
+    mesh_desc at (dui, version) for its term; an absent desc
+    row (dangling DUI) renders term: null, never invented.
+    ?meshsort=dn (default) answers UI order; ?meshsort=az sorts
+    by the casefolded term (nulls last, DUI tiebreak) with every
+    row keeping its dn; any other value is a 400 (the facet's
+    bad-qualifier idiom). The record echoes meshsort. The
+    descriptor-level major-topic flag is NOT stored by the
+    loader (major/minor lives at the qualifier depth only), so
+    no descriptor asterisk is rendered - a loader-side
+    extension candidate, recorded not run. Front-end render
+    convention: "Dn - term" with the em dash as structure (the
+    separator is a style choice, not a data field).
     """
+    if meshsort and meshsort not in ("dn", "az"):
+        return 400, {"error": "bad meshsort"}
     rows = _rows(db.select(CITATION_SPACE, (work_id,)))
     if not rows:
         return 200, {"work_id": work_id, "results": []}
     t = rows[0]
     edges = _rows(db.select(MESH_EDGE_SPACE, (work_id,)))
-    descriptors = [{"dui": e[1], "version": e[2], "status": e[4]}
-                   for e in edges if e[3] == ""]
+    # MeSH headings display (Dec 20 2026, Mark): the bare
+    # descriptor rows enumerated in scan order (the mesh_edge
+    # PK: dui, then version - MeSH's canonical UI ordering; the
+    # store has no per-citation source order, so this IS the
+    # Dn, recorded honestly). Each chip joins mesh_desc at
+    # (dui, version) for its term; an absent desc row (dangling
+    # DUI) renders term: null, never invented.
+    descriptors = []
+    for i, e in enumerate((e for e in edges if e[3] == ""), 1):
+        trow = _rows(db.select(MESH_DESC_SPACE, (e[1], e[2])))
+        descriptors.append({
+            "dn": i, "dui": e[1], "version": e[2], "status": e[4],
+            "term": trow[0][2] if trow else None,
+        })
+    if meshsort == "az":
+        # Alphabetical by heading text (casefolded); null terms
+        # sort last (no text to alphabetize), DUI breaks ties.
+        # Every row KEEPS its dn: the original UI-order position
+        # stays visible in the sorted view (Mark's spec: the Dn
+        # travels with its heading).
+        descriptors = sorted(
+            descriptors,
+            key=lambda d: (d["term"] is None,
+                           (d["term"] or "").casefold(), d["dui"]))
     cite_edges = _rows(db.select(CITE_EDGE_SPACE, (work_id,)))
     citations = []
     for c in cite_edges[:CITES_WINDOW]:
@@ -583,6 +626,7 @@ def citation(db, work_id):
         "indexing_status": t[3], "abs_ptr": t[4],
         "first_author": t[5], "byline": t[6], "doi": t[7],
         "pmcid": t[8], "descriptors": descriptors,
+        "meshsort": meshsort or "dn",
         "citations": citations, "citations_total": len(cite_edges),
         "cited_by": cited_by, "cited_by_total": len(rev_edges),
     }]}
@@ -747,7 +791,7 @@ def route(path_and_query, auth_header):
         return facet(db, segs[2], _one(qs, "version"),
                     _one(qs, "status"), _one(qs, "qual"))
     if len(segs) == 3 and segs[0] == "opac" and segs[1] == "citation":
-        return citation(db, segs[2])
+        return citation(db, segs[2], _one(qs, "meshsort"))
     if len(segs) == 3 and segs[0] == "opac" and segs[1] == "abstract":
         return abstract(segs[2])
     if len(segs) == 3 and segs[0] == "opac" and segs[1] == "serial":

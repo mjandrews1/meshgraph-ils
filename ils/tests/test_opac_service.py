@@ -378,8 +378,10 @@ def test_citation_route_serves_projected_record(base_url):
     assert r["byline"] == "Author One; Author Two", obj
     assert r["doi"] == "10.1/ils", obj
     assert r["pmcid"] == "PMC1", obj
-    assert {"dui": "D000001", "version": "2026",
-            "status": "medline_indexed"} in r["descriptors"], obj
+    assert {"dn": 1, "dui": "D000001", "version": "2026",
+            "status": "medline_indexed",
+            "term": "Calcimycin"} in r["descriptors"], obj
+    assert r["meshsort"] == "dn", obj
     assert all(d["dui"] for d in r["descriptors"])
 
 

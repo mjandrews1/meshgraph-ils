@@ -476,6 +476,8 @@ s_cite:create_index('primary', {
 s_cite:create_index('dst_src', {
   type = 'tree',
   parts = { { 2, 'string' }, { 1, 'string' } },
+  unique = false,  -- explicit non-unique (the doctrine;
+                   -- defaults are never trusted silently)
   if_not_exists = true,
 })
 log.info('schema: cite_edge space ready (src,dst string PK + dst_src '
