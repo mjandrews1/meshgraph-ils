@@ -29,6 +29,8 @@ repo so every change to it rides a reviewed push):
                mesh    (corpus-level)                          pending
                rxnorm  (corpus-level)                          pending
                avail   (corpus-level)                          pending
+               abs     (corpus-level)                          pending
+               cites   (corpus-level)                          pending
                openlibrary (corpus-level)                      scheduled 35d
   verdicts: OK           loaded/ran, scheduled, within cadence
             PENDING      loaded, refresh deliberately not yet
@@ -111,6 +113,18 @@ SCHEDULE = [
      "availability attribute's sources); operator-run DOI-budget "
      "baseline fill first, weekly maintenance cron at the next "
      "74-refresh touch", None),
+    ("abs", None, "pending",
+     "abstracts baseline complete Dec 19 2026 (17,921 works, verbatim "
+     "text from the staged pubmed bucket files); refresh design "
+     "deferred - rides the staged pubmed buckets at the next refresh "
+     "touch (flagged UNKNOWN by the ledger's first live run Dec 19; "
+     "this entry is that alarm's honest close)", None),
+    ("cites", None, "pending",
+     "citation-layer baseline complete Dec 19 2026 (92,376 directed "
+     "cites edges from the staged pubmed bucket files, PMID_-work-id "
+     "namespace); refresh design deferred - rides the staged pubmed "
+     "buckets, the rebuild cadence re-projects cite_edge (flagged "
+     "UNKNOWN by the same first live ledger run)", None),
     ("openlibrary", None, "scheduled",
      "monthly staged dump re-run (operator stages storage -> guest; "
      "the loader never downloads; churn-gated); baseline Dec 15 2026 "
