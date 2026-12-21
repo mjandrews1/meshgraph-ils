@@ -183,6 +183,31 @@ def test_facet_qual_narrows_never_widens(client):
         assert got <= base_got, "qual filter must narrow, never widen"
 
 
+def test_citation_route_carries_citations_fields(client):
+    """Citation-layer slice (Dec 19 2026): every citation record must
+    carry the citations contract - a list (honestly possibly empty)
+    plus citations_total (the true count, always >= the rendered
+    window); non-empty rows carry exactly the enriched shape
+    {work_id, title, year, first_author}, the titleless-skipped class
+    rendering empty strings, never errors."""
+    r = client.get("/opac/facet/D009157")
+    assert r.status_code == 200, r.text
+    rows = r.json()["results"]
+    assert rows, "the live MG facet answered empty - corpus state?"
+    c = client.get("/opac/citation/" + rows[0]["work_id"])
+    assert c.status_code == 200, c.text
+    rec = c.json()["results"][0]
+    assert "citations" in rec, "citations field missing from record"
+    assert "citations_total" in rec, "citations_total missing"
+    assert isinstance(rec["citations"], list)
+    assert isinstance(rec["citations_total"], int)
+    assert rec["citations_total"] >= len(rec["citations"]), \
+        "true count below the rendered window - impossible shape"
+    for ct in rec["citations"]:
+        assert set(ct) == {"work_id", "title", "year", "first_author"}
+        assert isinstance(ct["work_id"], str) and ct["work_id"]
+
+
 def test_citation_route_answers_live_work(client):
     """Citation view Phase A+B (Dec 18 2026 PI ruling): SELF-ANCHORED
     live test - the facet's first row names a real work; the citation
