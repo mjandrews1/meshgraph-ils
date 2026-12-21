@@ -436,3 +436,44 @@ if ok then
 else
   log.info('schema: guest universe grant already in force (' .. tostring(gerr) .. ')')
 end
+
+
+-- Canonical cite_edge tuple (citation-layer slice, Dec 19 2026; owned
+-- together with ils/sync/rebuild_catalog.py + ils/opac/serve.py):
+-- (src_work_id, dst_work_id), PK (src, dst); TREE (dst, src) is the
+-- reverse query path (the future cited-by rendering; born now so it
+-- never needs a migration later). Per-tuple provenance is NOT carried
+-- (the space is pubmed-xml-provenance by construction, ^citeEdge =
+-- "pubmed"); a future multi-source citation layer (COCI doi-edges)
+-- gets a format swap here (drop/recreate, the disposable rule).
+local s_cite = box.space.cite_edge
+if s_cite then
+  local fmt = s_cite:format()
+  if 2 ~= #fmt or 'src_work_id' ~= fmt[1].name
+      or 'dst_work_id' ~= fmt[2].name then
+    s_cite:drop()
+    s_cite = nil
+    log.warn('schema: dropped foreign-format cite_edge (disposable '
+      .. 'projection; run ils/sync/rebuild_catalog.py to restore it '
+      .. 'from globals)')
+  end
+end
+s_cite = s_cite or box.schema.space.create('cite_edge', {
+  if_not_exists = true,
+  format = {
+    { name = 'src_work_id', type = 'string' },
+    { name = 'dst_work_id', type = 'string' },
+  },
+})
+s_cite:create_index('primary', {
+  type = 'tree',
+  parts = { { 1, 'string' }, { 2, 'string' } },
+  if_not_exists = true,
+})
+s_cite:create_index('dst_src', {
+  type = 'tree',
+  parts = { { 2, 'string' }, { 1, 'string' } },
+  if_not_exists = true,
+})
+log.info('schema: cite_edge space ready (src,dst string PK + dst_src '
+  .. 'tree; citation-layer shape)')

@@ -1,0 +1,60 @@
+pin=fe1d8b5cf7cb8dea1adfd689d4ef29f72fd34800 anchor=D009157 subtree=False anchor-set=1 (grown 0, tree numbers 6)
+meshEdge pass: works=1108033 edges=3949625 (6.7s)
+MG-indexed works: 17674 (PMID 17571, other families 103)
+distinct co-indexed descriptors: 7374
+name resolution: 7374 resolved, 0 missing (kept as raw DUI)
+census TSV written: /var/lib/ils/reports/lbd_coindex_2026-12-19.tsv
+
+TOP-30 CO-INDEXED WITH D009157:
+  Humans                                         16684
+  Female                                         9293
+  Male                                           7842
+  Adult                                          7022
+  Middle Aged                                    6287
+  Aged                                           4196
+  Receptors, Cholinergic                         3034
+  Thymectomy                                     3033
+  Adolescent                                     2735
+  Autoantibodies                                 2637
+  Thymoma                                        2181
+  Thymus Neoplasms                               2019
+  Animals                                        1929
+  Child                                          1748
+  Thymus Gland                                   1461
+  Retrospective Studies                          1368
+  Treatment Outcome                              1361
+  Autoimmune Diseases                            1038
+  Neuromuscular Junction                         983
+  Electromyography                               971
+  Cholinesterase Inhibitors                      963
+  Muscles                                        932
+  Young Adult                                    881
+  Immunosuppressive Agents                       871
+  Diagnosis, Differential                        835
+  Child, Preschool                               823
+  Aged, 80 and over                              803
+  Antibodies                                     645
+  Pyridostigmine Bromide                         642
+  Follow-Up Studies                              637
+
+KNOWN-18 CO-INDEXING CHECK (the library layer's evidence):
+  Immune checkpoint inhibitors               Definite CO-HIT  Immune Checkpoint Inhibitors(100), Nivolumab(60), Ipilimumab(17)
+  D-Penicillamine                            Definite CO-HIT  Penicillamine(139)
+  Tyrosine kinase inhibitors                 Doubtful CO-HIT  Receptor Protein-Tyrosine Ki(539), Protein-Tyrosine Kinases(23), Protein Kinase Inhibitors(9)
+  Interferons                                Possible CO-HIT  Interferon-gamma(94), Interferon-alpha(44), Interferon-beta(12)
+  Statins                                    Probable CO-HIT  Hydroxymethylglutaryl-CoA Re(23), Atorvastatin(6), Simvastatin(6)
+  Macrolides                                 Definite CO-HIT  Azithromycin(6), Macrolides(5), Erythromycin(4)
+  Fluoroquinolones                           Probable CO-HIT  Fluoroquinolones(10), Ciprofloxacin(7), Levofloxacin(6)
+  Aminoglycosides                            Definite CO-HIT  Streptomycin(8), Aminoglycosides(7), Kanamycin(2)
+  Penicillins                                Probable CO-HIT  Penicillins(5), Amoxicillin(4), Ampicillin(3)
+  beta-adrenergic blockers                   Possible CO-HIT  Adrenergic beta-Antagonists(14), Propranolol(11), Adrenergic beta-Agonists(4)
+  L-type calcium channel blockers            Possible CO-HIT  Calcium Channels(34), Calcium Channel Blockers(8), Verapamil(7)
+  Class Ia antiarrhythmics                   Definite CO-HIT  Anti-Arrhythmia Agents(10), Quinidine(10), Quinine(6)
+  Magnesium                                  Definite CO-HIT  Magnesium(15), Magnesium Sulfate(7), Magnesium Deficiency(2)
+  Neuromuscular blockers/inhalation anesthetics Definite CO-HIT  Tubocurarine(77), Neuromuscular Blockade(52), Neuromuscular Blocking Agent(52)
+  Antipsychotics                             Possible CO-HIT  Antipsychotic Agents(6), Chlorpromazine(3), Clozapine(1)
+  Lithium                                    Probable CO-HIT  Lithium(8), Lithium Carbonate(2)
+  Corticosteroids                            Definite CO-HIT  Prednisone(443), Adrenal Cortex Hormones(317), Prednisolone(277)
+  Botulinum toxin                            Definite CO-HIT  Botulinum Toxins, Type A(18), Botulinum Toxins(14), Botulinum Antitoxin(1)
+co-indexing recovery: 18/18 (100%) -> PASS the >=80% bar
+total 6.9s

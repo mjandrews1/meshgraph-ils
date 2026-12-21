@@ -173,6 +173,11 @@ RESULT_CAP = 100
 # truncated fetch), and every other endpoint keeps the Dec 14
 # RESULT_CAP=100 window.
 FACET_WINDOW = 20
+# Outbound-citation render bound (citation-layer slice, Dec 19 2026):
+# the record card renders at most CITES_WINDOW cited works; the true
+# count always rides in citations_total - reviews can cite widely and
+# the card is not the place for a 150-row wall.
+CITES_WINDOW = 200
 # Default facet population (recorded decision, item 9): the INDEXED
 # allowlist, fail-closed. Never_indexed works carry no mesh_edge rows
 # by construction (loader gate), so the live mixing risk is medline vs
@@ -181,11 +186,12 @@ DEFAULT_INDEXED = frozenset({"medline_indexed", "catalog_indexed"})
 KNOWN_SPACES = frozenset({
     "mesh_desc", "citation", "mesh_edge",
     "serial", "succession", "issn_redirect", "issn_conflict",
-    "mesh_tree", "issn_form_conflict",
+    "mesh_tree", "issn_form_conflict", "cite_edge",
 })
 MESH_DESC_SPACE = "mesh_desc"
 CITATION_SPACE = "citation"
 MESH_EDGE_SPACE = "mesh_edge"
+CITE_EDGE_SPACE = "cite_edge"
 MESH_EDGE_DUI_INDEX = "dui_version"
 MESH_TREE_SPACE = "mesh_tree"
 MESH_TREE_DUI_INDEX = "dui_version"
@@ -512,6 +518,21 @@ def citation(db, work_id):
     outbound links are built by the CLIENT from these fields, never
     invented here. Absent work_id is an EMPTY 200, never an error
     (the descriptor-lookup convention: absent = an empty answer).
+
+    Outbound citations (citation-layer slice, Dec 19 2026): the
+    work's cite_edge rows - in-subset PMID->PMID edges written by
+    ils/load/ref_loader.py from the staged PubMed reference lists,
+    REBUILD-BACKED (the succession/issn_redirect no-trigger pattern;
+    ^citeEdge carries no ZCHG trigger defs, so new edges appear on
+    the rebuild cadence - recorded honestly, never hidden). Each
+    cited work is enriched with title/year/first_author from the
+    citation space (PK gets, memtx-trivial at the per-record scale);
+    an in-subset cited work with no citation tuple (the titleless-
+    skipped class) renders empty fields, never an error. CITES_WINDOW
+    bounds the rendered list; citations_total carries the true count.
+    Row order is the engine's $ORDER (PMID order), not reading-list
+    recency - the record is a bibliographic record, not the facet's
+    reading list.
     """
     rows = _rows(db.select(CITATION_SPACE, (work_id,)))
     if not rows:
@@ -520,11 +541,24 @@ def citation(db, work_id):
     edges = _rows(db.select(MESH_EDGE_SPACE, (work_id,)))
     descriptors = [{"dui": e[1], "version": e[2], "status": e[4]}
                    for e in edges if e[3] == ""]
+    cite_edges = _rows(db.select(CITE_EDGE_SPACE, (work_id,)))
+    citations = []
+    for c in cite_edges[:CITES_WINDOW]:
+        dst = c[1]
+        cr = _rows(db.select(CITATION_SPACE, (dst,)))
+        if cr:
+            c2 = cr[0]
+            citations.append({"work_id": dst, "title": c2[1],
+                              "year": c2[2], "first_author": c2[5]})
+        else:
+            citations.append({"work_id": dst, "title": "",
+                              "year": "", "first_author": ""})
     return 200, {"work_id": work_id, "results": [{
         "work_id": t[0], "title": t[1], "year": t[2],
         "indexing_status": t[3], "abs_ptr": t[4],
         "first_author": t[5], "byline": t[6], "doi": t[7],
         "pmcid": t[8], "descriptors": descriptors,
+        "citations": citations, "citations_total": len(cite_edges),
     }]}
 
 

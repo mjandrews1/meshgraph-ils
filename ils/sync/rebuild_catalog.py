@@ -327,6 +327,41 @@ def rebuild_serials(flush):
     return scanned
 
 
+CITE_EDGE_GLOBAL = "^citeEdge"
+CITE_EDGE_SPACE = "cite_edge"
+
+
+def rebuild_cite_edges(flush):
+    """One cite_edge tuple per ^citeEdge src/dst branch: the two-level
+    $ORDER walk emits (src_work_id, dst_work_id) per edge
+    (citation-layer slice, Dec 19 2026; ref_loader.py writes the
+    globals, value "pubmed" provenance, NOT carried per-tuple - the
+    space is single-provenance by construction; a future multi-source
+    citation layer (COCI doi-edges) gets its own space or a format
+    swap in schema.lua, the disposable-projection rule). REBUILD-BACKED
+    (the succession/issn_redirect no-trigger pattern): ^citeEdge has
+    no ZCHG trigger defs, so new edges appear on the rebuild cadence.
+    """
+    scanned = 0
+    src = ""
+    while True:
+        try:
+            src = yottadb.subscript_next(CITE_EDGE_GLOBAL, (src,))
+        except yottadb.YDBNodeEnd:
+            break
+        s = src.decode("utf-8")
+        dst = ""
+        while True:
+            try:
+                dst = yottadb.subscript_next(CITE_EDGE_GLOBAL, (s, dst))
+            except yottadb.YDBNodeEnd:
+                break
+            flush.add((s, dst.decode("utf-8")))
+            scanned += 1
+    flush.flush()
+    return scanned
+
+
 def rebuild_succession(flush):
     """One succession tuple per ^suc(pred, seq) leaf: (pred, seq, tag,
     to_key, title). The loader value is
@@ -577,6 +612,8 @@ def main() -> int:
             _Flush(tnt, FORM_CONFLICT_SPACE))
         tnt.eval("box.space.%s:truncate()" % MESH_TREE_SPACE)
         trees = rebuild_mesh_trees(_Flush(tnt, MESH_TREE_SPACE), version)
+        tnt.eval("box.space.%s:truncate()" % CITE_EDGE_SPACE)
+        cites = rebuild_cite_edges(_Flush(tnt, CITE_EDGE_SPACE))
     except Exception:
         # Fail-stopped: the pause is LEFT SET on purpose.
         traceback.print_exc()
@@ -594,10 +631,10 @@ def main() -> int:
     print(
         "rebuild catalog+serving: works=%d citations=%d edges=%d "
         "serials=%d succession=%d issn_redirects=%d conflicts=%d "
-        "form_conflicts=%d trees=%d truncated+rewritten in %.1fs, "
-        "pause released"
+        "form_conflicts=%d trees=%d cites=%d truncated+rewritten in "
+        "%.1fs, pause released"
         % (works, works, edges, serials, sucs, redirects, conflicts,
-           form_conflicts, trees, time.time() - started)
+           form_conflicts, trees, cites, time.time() - started)
     )
     return 0
 

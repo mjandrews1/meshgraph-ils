@@ -1,0 +1,2 @@
+abs load: works=26320 writes=17921 skipped-unchanged=90 no-abstract=8309 orphans=0
+  rate: 5074.5 records/s over 6.8s, flag=full
