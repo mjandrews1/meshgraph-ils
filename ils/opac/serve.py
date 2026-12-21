@@ -533,6 +533,18 @@ def citation(db, work_id):
     Row order is the engine's $ORDER (PMID order), not reading-list
     recency - the record is a bibliographic record, not the facet's
     reading list.
+
+    Cited-by (the inbound leg's rendering, Dec 20 2026): the reverse
+    of the outbound block - the dst_src tree index (born with the
+    space in the Dec 19 slice, so no schema change ever came due)
+    answers the works that cite this one; each citing work is
+    enriched from the citation space exactly as the outbound rows
+    are (empty fields when no tuple), the same CITES_WINDOW bound
+    with the true count in cited_by_total, the same absent =
+    empty-200 convention. The space carries both bucket references
+    ("pubmed") and iCite inbound sightings ("icite") since the
+    frontier walk - source-agnostic here, the tag lives in the
+    engine's ^citeEdge value.
     """
     rows = _rows(db.select(CITATION_SPACE, (work_id,)))
     if not rows:
@@ -553,12 +565,26 @@ def citation(db, work_id):
         else:
             citations.append({"work_id": dst, "title": "",
                               "year": "", "first_author": ""})
+    rev_edges = _rows(db.select(CITE_EDGE_SPACE, (work_id,),
+                                index="dst_src"))
+    cited_by = []
+    for c in rev_edges[:CITES_WINDOW]:
+        src = c[0]
+        cr = _rows(db.select(CITATION_SPACE, (src,)))
+        if cr:
+            c2 = cr[0]
+            cited_by.append({"work_id": src, "title": c2[1],
+                             "year": c2[2], "first_author": c2[5]})
+        else:
+            cited_by.append({"work_id": src, "title": "",
+                             "year": "", "first_author": ""})
     return 200, {"work_id": work_id, "results": [{
         "work_id": t[0], "title": t[1], "year": t[2],
         "indexing_status": t[3], "abs_ptr": t[4],
         "first_author": t[5], "byline": t[6], "doi": t[7],
         "pmcid": t[8], "descriptors": descriptors,
         "citations": citations, "citations_total": len(cite_edges),
+        "cited_by": cited_by, "cited_by_total": len(rev_edges),
     }]}
 
 

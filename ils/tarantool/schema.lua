@@ -443,9 +443,12 @@ end
 -- (src_work_id, dst_work_id), PK (src, dst); TREE (dst, src) is the
 -- reverse query path (the future cited-by rendering; born now so it
 -- never needs a migration later). Per-tuple provenance is NOT carried
--- (the space is pubmed-xml-provenance by construction, ^citeEdge =
--- "pubmed"); a future multi-source citation layer (COCI doi-edges)
--- gets a format swap here (drop/recreate, the disposable rule).
+-- (the space is source-agnostic by construction; the tag lives in
+-- the engine's ^citeEdge value - "pubmed" bucket references and
+-- "icite" inbound edges share the space since the frontier walk,
+-- Dec 20 2026, KEEP-first so the tags never collide here); a future
+-- per-tuple provenance need gets a format swap here (drop/recreate,
+-- the disposable rule).
 local s_cite = box.space.cite_edge
 if s_cite then
   local fmt = s_cite:format()
