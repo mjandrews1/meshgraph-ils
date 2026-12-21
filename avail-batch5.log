@@ -1,3 +1,0 @@
-avail load: works=1177770 attended=85 no-doi=1157604
-  evidence: fetched=167 (cr=82 up=85) writes=244 skipped=6 errors=5
-  rate: 0.7 attended/s over 118.8s

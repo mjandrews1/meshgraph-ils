@@ -1,3 +1,0 @@
-avail load: works=26086 attended=5000 no-doi=6001
-  evidence: fetched=9999 (cr=4999 up=5000) writes=14971 skipped=26 errors=3
-  rate: 0.7 attended/s over 7027.7s

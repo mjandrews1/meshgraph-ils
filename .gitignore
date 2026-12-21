@@ -1,0 +1,6 @@
+# Dec 19 2026 housekeeping: walk logs + bytecode never belong in the
+# repo (70d1e2b swept them in; this untracks them, files stay on disk)
+*.log
+*.out
+__pycache__/
+*.pyc
