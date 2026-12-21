@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """ref_loader.py - the citation-layer loader: in-subset PMID->PMID cites
-edges from the staged PubMed bucket files into the engine (Dec 19 2026).
+edges from the staged PubMed bucket files into the engine (Dec 19 2026;
+namespace fix the same night).
 
 The 13a measure-before-committing pattern, continued. ref_census.py sized
 this slice (92,601 in-subset edges from 97,988 references among 8,337
@@ -10,6 +11,16 @@ ArticleId IdType precedence - pubmed first, else doi, else bare Citation
 string, same PMID keep-first dedupe, same bucket-shaped globs, same gzip
 magic sniffing, same name-and-skip on file errors), so the two tools
 cannot disagree by construction.
+
+THE WORK-ID NAMESPACE (the Dec 19 live fix, recorded in full): edges
+are written in the WORK-ID form "PMID_<pmid>" - the same namespace the
+citation space and the record view use (PMID_43045207), the convention
+abstract_loader proves. The FIRST walk wrote BARE PMIDs; the rendering
+slice caught it live (a provably-citing work answered citations_total=0
+because the OPAC scans PMID_-prefixed keys); the heal was kill+rewrite
+of ^citeEdge with this version. The SUBSET and the self-cite compare
+stay in BARE pmid form (the XML's own text); ONLY the write path
+prefixes.
 
 TWO PASSES over the same staged files (both read-only passes over the
 same evidence the census measured; NOTHING is fetched):
@@ -26,7 +37,8 @@ from the census's edge arithmetic).
 ENGINE CONTRACT (the meshEdge precedent, pubmed_loader.py:119-124;
 write globals only - projections derive via the daemon; caret-form
 global names per engine_access.py, values str never bytes):
-  ^citeEdge(src_wid, dst_wid) = "pubmed"     edge + provenance value
+  ^citeEdge(src_wid, dst_wid) = "pubmed"   edge, WORK-ID form
+    (PMID_<pmid> both sides), provenance value
   ^load("cites", "asof") = str(ts)           bookkeeping family
   ^load("cites", "edges") = str(count)       in-subset edges measured
   ^load("cites", "runs", ts) = summary       the honest one-liner
@@ -55,6 +67,7 @@ CITE_EDGE_GLOBAL = "^citeEdge"
 LOAD_GLOBAL = "^load"
 LOAD_FAMILY = "cites"
 EDGE_PROVENANCE = "pubmed"
+WORK_ID_PREFIX = "PMID_"
 
 
 # ---------------------------------------------------------------- writers
@@ -271,15 +284,21 @@ def pass_edges(files, writer, subset, max_records=0, log=None):
                             out["self_cites"] += 1
                         elif dst in subset:
                             out["in_subset"] += 1
-                            if writer.get_edge(pmid, dst) == \
+                            # WORK-ID namespace: the engine's work ids
+                            # are PMID_-prefixed (the citation space's
+                            # convention); the XML's bare pmid is
+                            # prefixed at the write boundary only
+                            src_wid = WORK_ID_PREFIX + pmid
+                            dst_wid = WORK_ID_PREFIX + dst
+                            if writer.get_edge(src_wid, dst_wid) == \
                                     EDGE_PROVENANCE:
                                 out["skipped_unchanged"] += 1
                             elif getattr(writer, "dry", False):
                                 # would-write: counted, never a write call
                                 out["written"] += 1
                             else:
-                                writer.set_edge(pmid, dst,
-                                               EDGE_PROVENANCE)
+                                writer.set_edge(src_wid, dst_wid,
+                                                EDGE_PROVENANCE)
                                 out["written"] += 1
                         else:
                             out["out_subset"] += 1
