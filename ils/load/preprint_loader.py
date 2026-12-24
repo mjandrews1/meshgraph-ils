@@ -37,14 +37,21 @@ census lines verify against these recorded expectations):
             printed, unknown-but-valid prefixes WARNed and KEPT
             (the rxn_stype lesson: literal drift becomes a census
             fact, never a silent zero).
-  TRANSIENT the API returns HTTP 500 on VALID requests in BURSTS
-            that outlast a 30s retry budget (measured live Dec 24:
-            three crawl deaths on three different pages, each page
-            passing 5 attempts; one death later walked clean on
-            resume) - page-level 5xx retry with a PATIENCE schedule
-            (waits 5s..5min, budget 8) is standing equipment, and the
-            abort stays loud when the budget is exhausted (the ctis
-            full-fetch lesson, measured live Dec 8-9).
+  CACHED-500 the API sits behind a CDN that CACHES error responses
+            per-URL (the decisive experiment, Dec 24 ~02:45 UTC: the
+            page .../2019-10-31/90/json answered bare HTTP 500 while
+            the SAME page with ?cb=<nonce> answered 200 with the full
+            messages+collection in the same minute; a control page
+            that had served clean answered bare 500 too). The
+            evening's "500 bursts" were CACHED 500s: failures roved
+            (whichever page hit a backend blip got its error cached),
+            pages recovered for later runs (cache expiry), and no
+            patience budget could crack a page (retries kept hitting
+            the SAME cached error). THE FIX: every request carries a
+            unique cb= nonce - unknown query params are ignored
+            (measured: the nonce response envelope is intact). The
+            patience schedule (waits 5s..5min, budget 8) stays for
+            GENUINE backend degradation, and the abort stays loud.
 
 PI RULINGS (Dec 24 2026, recorded in the queue):
   1. PLATFORM NODE, NOT SERIAL: the server is a dimension leaf on
@@ -222,6 +229,10 @@ def _api_json(api, path, transport, out=_out):
     non-JSON bodies abort loud - they are shape changes, not
     transients."""
     url = api.rstrip("/") + path
+    # CACHE-BUSTER: a unique nonce on EVERY request - a cached error
+    # is never re-served (the CDN-cached-500 class, measured live:
+    # bare 500 + nonce 200 on the same page, the same minute)
+    url += ("&" if "?" in url else "?") + "cb=%d" % time.time_ns()
     last = None
     for i in range(HTTP_5XX_BUDGET):
         status, ctype, raw = transport.get(url)

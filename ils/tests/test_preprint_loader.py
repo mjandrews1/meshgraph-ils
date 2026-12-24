@@ -119,9 +119,10 @@ class StubAPI(object):
 
     def get(self, url):
         self.hits.append(url)
+        path = url.split("?", 1)[0]   # the cb= nonce rides the query
         # /details/medrxiv/2026-01-01/2026-01-31/0/json
-        if "/details/" in url:
-            parts = url.split("/")
+        if "/details/" in path:
+            parts = path.split("/")
             i = parts.index("details")
             server, d_from, d_to, cursor = (parts[i + 1], parts[i + 2],
                                             parts[i + 3],
@@ -141,7 +142,7 @@ class StubAPI(object):
 
         # /pubs/medrxiv/2026-01-01/2026-01-31/0
         if "/pubs/" in url:
-            parts = url.split("/")
+            parts = path.split("/")
             i = parts.index("pubs")
             server, d_from, d_to, cursor = (parts[i + 1], parts[i + 2],
                                             parts[i + 3],
@@ -205,8 +206,8 @@ def test_crawl_window_walk_and_staging(tmp_path):
     assert stats["rows_appended"] == 75
     staged = _staged(tmp_path / "medrxiv.jsonl")
     assert len(staged) == 75
-    assert stub.hits[0].endswith("/details/medrxiv/2026-01-01/"
-                                "2026-01-31/0/json")
+    assert "/details/medrxiv/2026-01-01/2026-01-31/0/json" \
+        in stub.hits[0]
 
 
 def test_crawl_resume_skips_staged_and_torn_tail(tmp_path):
@@ -565,3 +566,22 @@ def test_main_smoke_max(tmp_path):
                    transport=stub)
     assert stats["rows_appended"] == 2
     assert stats["partial"] is True
+
+def test_cache_buster_nonce_every_request_unique(tmp_path):
+    """The CDN-cached-500 class: every request carries cb=, and the
+    nonces are distinct across a multi-page walk (a cached error is
+    never re-served; measured live Dec 24 - bare 500, nonce 200)."""
+    t = _tool()
+    t.HTTP_5XX_WAITS = (0.0,) * 8
+    rows = [_row("10.1101/2026.01.01.%06d" % i) for i in range(1, 76)]
+    stub = StubAPI(details={("2026-01-01", "2026-01-31"): rows},
+                   page=30)
+    a = _ns(tmp_path)
+    a.from_date = "2026-01-01"
+    a.to_date = "2026-01-31"
+    t.cmd_crawl(a, stub, out=lambda *x: None)
+    assert len(stub.hits) == 3                 # 75 rows at 30/page
+    for h in stub.hits:
+        assert "?cb=" in h                     # EVERY request nonce'd
+    nonces = [h.split("cb=")[1] for h in stub.hits]
+    assert len(set(nonces)) == 3               # ALL distinct
