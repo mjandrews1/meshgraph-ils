@@ -50,8 +50,22 @@ census lines verify against these recorded expectations):
             the SAME cached error). THE FIX: every request carries a
             unique cb= nonce - unknown query params are ignored
             (measured: the nonce response envelope is intact). The
-            patience schedule (waits 5s..5min, budget 8) stays for
-            GENUINE backend degradation, and the abort stays loud.
+            patience schedule stays for GENUINE backend degradation,
+            and the abort stays loud.
+
+  EMPTY-200 the SECOND live failure mode (Dec 24 ~15:15 UTC): the
+            details endpoint served 200-with-EMPTY-BODY corpus-wide
+            (every window, every form, both with and without nonces,
+            from two independent vantage points) while the pubs
+            endpoint and help pages served clean - a details-specific
+            outage wearing a success code. Empty bodies (0 bytes /
+            whitespace-only) are TRANSIENT, same patience budget as
+            5xx, never an immediate abort; NON-EMPTY non-JSON (the
+            HTML shell class) stays an immediate abort (a shape
+            change). The deep tail stretches to 30-min waits
+            (~1.6h total patience) so an hours-class outage is
+            waited out UNATTENDED - a baseline marathon survives the
+            source's bad days without dying.
 
 PI RULINGS (Dec 24 2026, recorded in the queue):
   1. PLATFORM NODE, NOT SERIAL: the server is a dimension leaf on
@@ -169,8 +183,11 @@ RETRY_BACKOFF_S = 2.0   # growing backoff 2,4,8,16,32s
 HTTP_5XX_BUDGET = 8     # page-level: the measured burst class outlasts
                         # a 30s budget (three crawl deaths on three
                         # different pages Dec 24, each passing 5)
-HTTP_5XX_WAITS = (5.0, 15.0, 45.0, 135.0, 300.0, 300.0, 300.0,
-                 300.0)  # patience schedule: wait the burst out
+HTTP_5XX_WAITS = (5.0, 15.0, 45.0, 135.0, 300.0, 600.0, 1800.0,
+                 1800.0)  # patience schedule: wait bursts AND outages
+                          # out (the empty-200 class measured ~15:15
+                          # UTC Dec 24; the 30-min tail = ~1.6h total
+                          # patience, unattended outage survival)
 PROGRESS_EVERY = 50
 
 DOI_RE = re.compile(r"^10\.\d{4,9}/\S+$")
@@ -259,6 +276,21 @@ def _api_json(api, path, transport, out=_out):
             raise RuntimeError(
                 "HTTP %d at %s (a 4xx is a shape change, aborting "
                 "loud)" % (status, url))
+        if not raw.strip():
+            # EMPTY-200: the second live failure mode (measured Dec 24
+            # ~15:15 UTC: details endpoint corpus-wide empty while
+            # pubs served clean) - TRANSIENT, same budget as 5xx, the
+            # patience tail waits the outage out; never a silent pass
+            # (an empty page would read as a zero-total window)
+            last = "EMPTY BODY (HTTP %d, 0 bytes)" % status
+            if i + 1 < HTTP_5XX_BUDGET:
+                time.sleep(HTTP_5XX_WAITS[i])
+                continue
+            raise RuntimeError(
+                "empty-body budget exhausted at %s (%s over %d "
+                "attempts; the endpoint-outage class - re-run when "
+                "the source recovers, the resume skips staged)"
+                % (url, last, HTTP_5XX_BUDGET))
         try:
             return json.loads(raw.decode("utf-8")), "json"
         except (ValueError, UnicodeDecodeError):

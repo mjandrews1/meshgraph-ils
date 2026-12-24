@@ -585,3 +585,44 @@ def test_cache_buster_nonce_every_request_unique(tmp_path):
         assert "?cb=" in h                     # EVERY request nonce'd
     nonces = [h.split("cb=")[1] for h in stub.hits]
     assert len(set(nonces)) == 3               # ALL distinct
+
+def test_empty_body_transient_then_budget_aborts(tmp_path):
+    """The empty-200 outage class (measured Dec 24 ~15:15 UTC): empty
+    bodies route through the patience budget like 5xx - retried,
+    never an immediate abort, loud when the budget exhausts."""
+    t = _tool()
+    t.HTTP_5XX_WAITS = (0.0,) * 8
+
+    class EmptyThenGood(object):
+        """2 empty bodies, then the clean page."""
+        def __init__(self):
+            self.calls = 0
+
+        def get(self, url):
+            self.calls += 1
+            if self.calls <= 2:
+                return 200, "application/json", b""
+            return 200, "application/json", json.dumps(
+                {"messages": [{"status": "ok", "total": "1",
+                               "count": 1,
+                               "count_new_papers": "1"}],
+                 "collection": [_row("10.1101/2026.01.01.000001")]
+                 }).encode()
+
+    stub = EmptyThenGood()
+    a = _ns(tmp_path)
+    a.from_date = "2026-01-01"
+    a.to_date = "2026-01-31"
+    stats = t.cmd_crawl(a, stub, out=lambda *x: None)
+    assert stats["rows_appended"] == 1      # waited out, walked clean
+    assert stub.calls == 3                  # 2 empty + 1 good
+
+    class AlwaysEmpty(object):
+        def get(self, url):
+            return 200, "application/json", b""
+
+    a2 = _ns(tmp_path / "sub")
+    a2.from_date = "2026-01-01"
+    a2.to_date = "2026-01-31"
+    _expect(RuntimeError, t.cmd_crawl, a2, AlwaysEmpty(),
+            lambda *x: None)
