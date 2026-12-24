@@ -500,6 +500,20 @@ def _walk_pubs_window(api, server, transport, d_from, d_to, out=_out):
             raise RuntimeError(
                 "pubs window %s..%s cursor %d carries no collection "
                 "(shape change, aborting)" % (d_from, d_to, cursor))
+        # The pubs no-articles dialect (measured live off real bytes
+        # Dec 24 2026, the ninth gate-class event): a zero-pubs window
+        # answers {"messages": [{"status": "no articles found for
+        # <from> <to>"}], "collection": []} - NO total field. That is
+        # an honest zero-total window, not a shape change: log it and
+        # return. The gate stays loud for every other missing-total
+        # form (the discriminator is the measured status string).
+        if msgs.get("total") is None and not coll:
+            status = msgs.get("status")
+            if isinstance(status, str) and "no articles" in status:
+                out("  pubs window %s..%s: no published articles "
+                    "(api empty-window dialect, measured Dec 24) - "
+                    "zero-total window" % (d_from, d_to))
+                return rows, 0, pages + 1
         try:
             total = int(msgs.get("total"))
         except (TypeError, ValueError):

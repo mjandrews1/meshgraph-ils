@@ -104,11 +104,12 @@ class StubAPI(object):
     the real body; the measured transient class)."""
 
     def __init__(self, details=None, pubs=None, page=30,
-                 fail_500=None):
+                 fail_500=None, pubs_empty_msg=None):
         self.details = details or {}
         self.pubs = pubs or {}
         self.page = page
         self.fail_500 = dict(fail_500 or {})
+        self.pubs_empty_msg = pubs_empty_msg
         self.hits = []
 
     def _fail(self, key):
@@ -153,11 +154,21 @@ class StubAPI(object):
             rows = self.pubs.get(key, [])
             total = len(rows)
             chunk = rows[cursor:cursor + self.page]
-            body = {"messages": [{"status": "ok", "interval":
-                                 "%s:%s" % (d_from, d_to),
-                                 "cursor": cursor, "count": len(chunk),
-                                 "total": str(total)}],
-                    "collection": chunk}
+            if not rows:
+                # the REAL empty-window dialect (measured live Dec 24
+                # 2026, the ninth gate-class event): no total field,
+                # a status string instead. pubs_empty_msg overrides it
+                # for gate-stays-loud tests.
+                body = {"messages": [self.pubs_empty_msg or
+                                     {"status": "no articles found "
+                                      "for %s %s" % (d_from, d_to)}],
+                        "collection": []}
+            else:
+                body = {"messages": [{"status": "ok", "interval":
+                                     "%s:%s" % (d_from, d_to),
+                                     "cursor": cursor, "count": len(chunk),
+                                     "total": str(total)}],
+                        "collection": chunk}
             return 200, "application/json", json.dumps(body).encode()
 
         return 404, "text/plain", b"not found"
@@ -347,6 +358,37 @@ def test_pubs_staging_dedup_first_kept(tmp_path):
     assert stats["dup_first_kept"] == 1
     staged = _staged(tmp_path / "medrxiv.pubs.jsonl")
     assert len(staged) == 2
+
+
+def test_pubs_empty_window_dialect_walks(tmp_path):
+    """The measured no-articles dialect (status string, NO total,
+    empty collection) flows as an honest zero-total window: the walk
+    completes through the empty months with clean accounting. The
+    ninth gate-class event, measured live Dec 24 2026."""
+    t = _tool()
+    p1 = _pub("10.1101/2026.01.01.000001")
+    stub = StubAPI(pubs={("2026-11-01", "2026-11-30"): [p1]},
+                   page=100)
+    a = _ns(tmp_path)
+    stats = t.cmd_pubs(a, stub, out=lambda *x: None)
+    assert stats["appended"] == 1
+    assert stats["rows_seen"] == 1
+    # the walk spans SERVER_START..today: every empty month flowed
+    # through the dialect branch without an abort
+    assert stats["windows"] >= 2
+    assert stats["pages"] >= stats["windows"]
+    staged = _staged(tmp_path / "medrxiv.pubs.jsonl")
+    assert len(staged) == 1
+
+
+def test_pubs_missing_total_gate_stays_loud(tmp_path):
+    """A missing total WITHOUT the measured no-articles status is
+    still a shape change: the dialect fix did not blunt the gate."""
+    t = _tool()
+    stub = StubAPI(page=100)
+    stub.pubs_empty_msg = {"status": "serving degraded"}
+    a = _ns(tmp_path)
+    _expect(RuntimeError, t.cmd_pubs, a, stub, lambda *x: None)
 
 
 # ------------------------------------------------------------- load tests
