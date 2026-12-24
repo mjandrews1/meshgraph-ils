@@ -37,12 +37,14 @@ census lines verify against these recorded expectations):
             printed, unknown-but-valid prefixes WARNed and KEPT
             (the rxn_stype lesson: literal drift becomes a census
             fact, never a silent zero).
-  TRANSIENT the API returns HTTP 500 on VALID requests (three
-            different valid ranges measured failing once each,
-            succeeding on retry) - page-level 5xx retry with growing
-            backoff is standing equipment, and the abort stays loud
-            when the budget is exhausted (the ctis full-fetch
-            lesson, measured live Dec 8-9).
+  TRANSIENT the API returns HTTP 500 on VALID requests in BURSTS
+            that outlast a 30s retry budget (measured live Dec 24:
+            three crawl deaths on three different pages, each page
+            passing 5 attempts; one death later walked clean on
+            resume) - page-level 5xx retry with a PATIENCE schedule
+            (waits 5s..5min, budget 8) is standing equipment, and the
+            abort stays loud when the budget is exhausted (the ctis
+            full-fetch lesson, measured live Dec 8-9).
 
 PI RULINGS (Dec 24 2026, recorded in the queue):
   1. PLATFORM NODE, NOT SERIAL: the server is a dimension leaf on
@@ -157,7 +159,11 @@ SLEEP_S = 0.3
 TIMEOUT_S = 30
 RETRY_ATTEMPTS = 6      # transport: read-timeouts/resets (ctis lesson)
 RETRY_BACKOFF_S = 2.0   # growing backoff 2,4,8,16,32s
-HTTP_5XX_BUDGET = 5     # page-level: the measured transient-500 class
+HTTP_5XX_BUDGET = 8     # page-level: the measured burst class outlasts
+                        # a 30s budget (three crawl deaths on three
+                        # different pages Dec 24, each passing 5)
+HTTP_5XX_WAITS = (5.0, 15.0, 45.0, 135.0, 300.0, 300.0, 300.0,
+                 300.0)  # patience schedule: wait the burst out
 PROGRESS_EVERY = 50
 
 DOI_RE = re.compile(r"^10\.\d{4,9}/\S+$")
@@ -228,7 +234,10 @@ def _api_json(api, path, transport, out=_out):
         if 500 <= status < 600:
             last = "HTTP %d" % status
             if i + 1 < HTTP_5XX_BUDGET:
-                time.sleep(min(RETRY_BACKOFF_S * (2 ** i), 60.0))
+                # the patience schedule: a throttled server is waited
+                # out, never hammered (2-4s retries keep the burst
+                # hot - the Dec 24 three-death lesson)
+                time.sleep(HTTP_5XX_WAITS[i])
                 continue
             raise RuntimeError(
                 "transient-5xx budget exhausted at %s (%s over %d "

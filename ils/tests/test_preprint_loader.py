@@ -248,7 +248,8 @@ def test_crawl_corrupt_midfile_aborts(tmp_path):
 
 def test_transient_500_retried_then_budget_aborts(tmp_path):
     t = _tool()
-    t.RETRY_BACKOFF_S = 0.0   # rehearsal speed: no retry sleeps
+    t.HTTP_5XX_WAITS = (0.0,) * 8   # rehearsal speed: no 5xx
+    # patience waits (the Dec 24 three-death lesson)
     rows = [_row("10.1101/2026.01.01.000001")]
     # the measured class: 2 transient 500s, then clean
     stub = StubAPI(details={("2026-01-01", "2026-01-31"): rows},
