@@ -221,6 +221,26 @@ def test_crawl_window_walk_and_staging(tmp_path):
         in stub.hits[0]
 
 
+def test_crawl_dirty_doi_trimmed_at_ingest(tmp_path):
+    """The old-portal dirty-fields class (measured live Dec 24 2026,
+    biorxiv details window 2018-10: doi '10.1101/451500 ' trailing
+    space, caught honestly by the charset gate). The boundary trims
+    before the gate; the row stages clean, never aborted."""
+    t = _tool()
+    rows = [_row("10.1101/451500"), _row("10.1101/451501")]
+    rows[0]["doi"] = "10.1101/451500 "   # the measured dirt
+    stub = StubAPI(details={("2018-10-01", "2018-10-31"): rows})
+    a = _ns(tmp_path, server="biorxiv")
+    a.from_date = "2018-10-01"
+    a.to_date = "2018-10-31"
+    stats = t.cmd_crawl(a, stub, out=lambda *x: None)
+    assert stats["rows_appended"] == 2
+    staged = _staged(tmp_path / "biorxiv.jsonl")
+    assert staged[0]["doi"] == "10.1101/451500"          # trimmed
+    assert staged[0]["row"]["doi"] == "10.1101/451500"  # normalized
+    assert staged[1]["doi"] == "10.1101/451501"
+
+
 def test_crawl_resume_skips_staged_and_torn_tail(tmp_path):
     t = _tool()
     rows = [_row("10.1101/2026.01.01.%06d" % i) for i in range(1, 4)]
@@ -358,6 +378,23 @@ def test_pubs_staging_dedup_first_kept(tmp_path):
     assert stats["dup_first_kept"] == 1
     staged = _staged(tmp_path / "medrxiv.pubs.jsonl")
     assert len(staged) == 2
+
+
+def test_pubs_dirty_preprint_doi_trimmed_at_ingest(tmp_path):
+    """The same dirt on the pubs boundary: preprint_doi
+    '10.1101/451500 ' fails the same charset gate. The boundary
+    trims; the pair stages clean."""
+    t = _tool()
+    rows = [_pub("10.1101/451500 "), _pub("10.1101/451501")]
+    stub = StubAPI(pubs={("2018-01-01", "2018-01-31"): rows},
+                   page=100)
+    a = _ns(tmp_path, server="biorxiv")
+    stats = t.cmd_pubs(a, stub, out=lambda *x: None)
+    assert stats["appended"] == 2
+    staged = _staged(tmp_path / "biorxiv.pubs.jsonl")
+    assert staged[0]["preprint_doi"] == "10.1101/451500"
+    assert staged[0]["pub"]["preprint_doi"] == "10.1101/451500"
+    assert staged[1]["preprint_doi"] == "10.1101/451501"
 
 
 def test_pubs_empty_window_dialect_walks(tmp_path):

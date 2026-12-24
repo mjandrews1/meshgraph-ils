@@ -467,6 +467,14 @@ def _walk_details_window(api, server, transport, d_from, d_to, out=_out):
                 "(%r; shape change, aborting)"
                 % (d_from, d_to, msgs.get("total")))
         pages += 1
+        # ingest hygiene (the old-portal dirty-fields class, measured
+        # live Dec 24 2026, biorxiv details window 2018-10: doi
+        # '10.1101/451500 ' trailing space fails the charset gate on
+        # a VALID doi). Trim at the boundary - crawl and refresh both
+        # pass through here.
+        for r in coll:
+            if isinstance(r, dict) and isinstance(r.get("doi"), str):
+                r["doi"] = r["doi"].strip()
         rows.extend(coll)
         cursor += len(coll)
         if not coll or cursor >= total:
@@ -522,6 +530,13 @@ def _walk_pubs_window(api, server, transport, d_from, d_to, out=_out):
                 "shape change, aborting)"
                 % (d_from, d_to, msgs.get("total")))
         pages += 1
+        # same hygiene, same class (the preprint_doi field carries
+        # the same old-portal dirt through the same charset gate;
+        # the abort would be identical).
+        for r in coll:
+            if isinstance(r, dict) and isinstance(
+                    r.get("preprint_doi"), str):
+                r["preprint_doi"] = r["preprint_doi"].strip()
         rows.extend(coll)
         cursor += len(coll)
         if not coll or cursor >= total:
