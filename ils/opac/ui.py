@@ -141,8 +141,8 @@ def home():
         "Free-text search ships with the title-level index layer "
         "(in build) - this page will say so honestly until it exists.</p>\n"
         "<ul class=\"entries\">\n"
-        '<li><a href="/ui/mesh/D009157">Myasthenia Gravis</a> '
-        "- the project anchor descriptor (D009157)</li>\n"
+        '<li><a href="/ui/mesh/D006073">Gout</a> '
+        "- a sample descriptor (D006073)</li>\n"
         '<li><a href="/ui/tree/C10">Neurological Diseases</a> '
         "- walk the MeSH tree from category C10</li>\n"
         '<li><a href="/ui/about">About</a> - sources and currency</li>\n'

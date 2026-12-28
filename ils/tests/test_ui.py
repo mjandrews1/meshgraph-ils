@@ -149,7 +149,7 @@ def _page(path_qs):
 def test_01_home_renders():
     st, html = _page("/")
     assert st == 200
-    assert "MeshGraph ILS" in html and "D009157" in html
+    assert "MeshGraph ILS" in html and "D006073" in html
 
 
 def test_02_home_honest_search_disclosure():
