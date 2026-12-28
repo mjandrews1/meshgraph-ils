@@ -1,0 +1,137 @@
+/* MeshGraph ILS - cycle 1, slice 1. Researcher-first: density over
+   decoration. Neutral palette + one accent; final palette deferred to
+   the cycle-1 review (measure first). */
+
+:root {
+  --ink: #1a1f26;
+  --paper: #fcfcfa;
+  --rule: #d9dce0;
+  --muted: #5a6472;
+  --accent: #2f5f8f;
+  --badge: #eef2f6;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI",
+               Roboto, "Helvetica Neue", Arial, sans-serif;
+  font-size: 16px;
+  line-height: 1.5;
+  color: var(--ink);
+  background: var(--paper);
+}
+
+header {
+  display: flex;
+  align-items: baseline;
+  gap: 1.5rem;
+  padding: 0.6rem 1.2rem;
+  border-bottom: 1px solid var(--rule);
+}
+
+.brand { font-weight: 700; letter-spacing: 0.02em; }
+
+header nav a { margin-right: 1rem; color: var(--muted); text-decoration: none; }
+header nav a.active, header nav a:hover { color: var(--accent); }
+
+main {
+  max-width: 60rem;
+  margin: 0 auto;
+  padding: 1.2rem 1.2rem 3rem;
+}
+
+footer {
+  max-width: 60rem;
+  margin: 0 auto;
+  padding: 1rem 1.2rem 2rem;
+  color: var(--muted);
+  font-size: 0.85rem;
+  border-top: 1px solid var(--rule);
+}
+
+h1 { font-size: 1.55rem; margin: 0.4rem 0 0.2rem; }
+h2 { font-size: 1.1rem; margin: 1.4rem 0 0.4rem; color: var(--muted); }
+.lede { max-width: 46rem; }
+
+.crumb { font-size: 0.85rem; color: var(--muted); margin: 0; }
+.meta { color: var(--muted); font-size: 0.9rem; margin: 0.15rem 0 0.6rem; }
+.byline { margin: 0.1rem 0 0.2rem; }
+
+a { color: var(--accent); }
+
+ul.entries, ul.trees { padding-left: 1.1rem; }
+ul.entries li, ul.trees li { margin: 0.25rem 0; }
+
+.work {
+  border-bottom: 1px solid var(--rule);
+  padding: 0.55rem 0;
+  margin: 0;
+}
+.work h3 { font-size: 1rem; margin: 0 0 0.1rem; font-weight: 600; }
+.work .meta { margin: 0; }
+
+.badge {
+  display: inline-block;
+  margin-left: 0.6rem;
+  padding: 0 0.45rem;
+  border-radius: 0.6rem;
+  background: var(--badge);
+  font-size: 0.75rem;
+  color: var(--muted);
+  border: 1px solid var(--rule);
+}
+
+.count { color: var(--muted); font-size: 0.85rem; margin-left: 0.8rem; }
+.more { margin: 0.6rem 0 0; }
+
+table.about, table.listing { border-collapse: collapse; }
+table.about th, table.about td,
+table.listing th, table.listing td {
+  text-align: left;
+  padding: 0.3rem 1rem 0.3rem 0;
+  border-bottom: 1px solid var(--rule);
+  vertical-align: top;
+}
+table.about th, table.listing th { color: var(--muted); font-weight: 600; }
+
+blockquote.ack {
+  margin: 0.6rem 0;
+  padding: 0.4rem 1rem;
+  border-left: 3px solid var(--accent);
+  background: var(--badge);
+}
+
+.controls a { margin-right: 0.8rem; }
+.controls a.active { font-weight: 700; text-decoration: underline; }
+nav.controls { margin: 0.4rem 0 0.8rem; }
+nav.controls form { display: inline-block; margin-left: 1.2rem; }
+nav.controls label { font-size: 0.85rem; color: var(--muted); }
+nav.controls input {
+  border: 1px solid var(--rule);
+  border-radius: 0.3rem;
+  padding: 0.15rem 0.4rem;
+  font: inherit;
+}
+
+ul.chips { list-style: none; padding: 0; }
+ul.chips li {
+  display: inline-block;
+  margin: 0.15rem 0.4rem 0.15rem 0;
+  padding: 0.05rem 0.55rem;
+  background: var(--badge);
+  border: 1px solid var(--rule);
+  border-radius: 0.7rem;
+  font-size: 0.85rem;
+}
+
+.abstract { max-width: 46rem; }
+.conflicts { padding-left: 1.1rem; }
+
+code { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+       font-size: 0.9em; }
+
+@media (max-width: 40rem) {
+  header { flex-direction: column; gap: 0.2rem; }
+}

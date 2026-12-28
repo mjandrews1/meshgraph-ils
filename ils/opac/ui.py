@@ -1,0 +1,500 @@
+"""ils/opac/ui.py - the human face (item 26, cycle 1, slices 1-3).
+
+One projection, two renderers: the JSON API stays byte-stable (the fuzz
+corpus and every consumer depend on it); this module renders the SAME
+in-process route functions (serve.browse/tree/facet/citation/abstract/
+serial/about) as HTML under the /ui namespace plus / for home. No
+content negotiation. No HTTP hop.
+
+Discipline notes:
+- EVERY interpolated value is HTML-escaped; no exceptions.
+- HTMX is enhancement, not requirement: forms and links are plain GETs;
+  when the asset exists we add hx-* attributes so the results update
+  without reload (the /ui/facet/<dui>/results partial serves them).
+- Accessibility contract (WCAG 2.2): facet count changes announced via
+  an ARIA live region (4.1.3); all navigation keyboard-reachable.
+- The citation chips render "Dn <em dash> term" per the Dec 20 spec
+  (the em dash is structure, not data).
+- Absent answers are honest empties on the data face; on the human face
+  an absent record renders a 404 page with the reason, never an invented
+  record.
+"""
+
+import os
+from datetime import datetime, timezone
+from html import escape
+
+try:
+    from ils.opac import serve as _srv
+except ImportError:  # direct-module launch (the service form)
+    import serve as _srv
+
+
+_STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                           "static")
+_VERSION = "cycle-1 slices-1-3"
+
+
+def _esc(v):
+    return escape(str(v if v is not None else ""), quote=True)
+
+
+def _one(qs, name):
+    """Mirror of serve._one: first value or empty string."""
+    if not qs or name not in qs or not qs[name]:
+        return ""
+    return qs[name][0]
+
+
+def _htmx_attrs(target="#results"):
+    """hx-* only when the asset is staged; plain GETs work without."""
+    if os.path.isfile(os.path.join(_STATIC_DIR, "htmx.min.js")):
+        return (' hx-get="%(u)s" hx-target="%(t)s" hx-swap="outerHTML"'
+                % {"u": target, "t": target})
+    return ""
+
+
+def _static(name):
+    """Whitelisted static files: basename only, extension-gated."""
+    base = os.path.basename(name)
+    if os.sep in name or "/" in name or base != name:
+        return 404, b"not found\n", "text/plain; charset=utf-8"
+    ctype = {".css": "text/css; charset=utf-8",
+             ".js": "application/javascript"}.get(
+                 os.path.splitext(base)[1].lower())
+    if ctype is None:
+        return 404, b"not found\n", "text/plain; charset=utf-8"
+    path = os.path.join(_STATIC_DIR, base)
+    if not os.path.isfile(path):
+        return 404, b"not found\n", "text/plain; charset=utf-8"
+    with open(path, "rb") as fh:
+        return 200, fh.read(), ctype
+
+
+def _page(title, body, active=""):
+    htmx = ""
+    if os.path.isfile(os.path.join(_STATIC_DIR, "htmx.min.js")):
+        htmx = '<script src="/ui/static/htmx.min.js" defer></script>'
+    nav = "".join(
+        '<a href="%s"%s>%s</a>' % (
+            href, ' class="active"' if key == active else "", label)
+        for key, href, label in (("", "/", "Home"),
+                                 ("about", "/ui/about", "About")))
+    return ("<!DOCTYPE html>\n"
+            '<html lang="en">\n<head>\n<meta charset="utf-8">\n'
+            '<meta name="viewport" content="width=device-width,'
+            ' initial-scale=1">\n'
+            "<title>%s</title>\n"
+            '<link rel="stylesheet" href="/ui/static/style.css">\n'
+            "%s\n</head>\n<body>\n"
+            '<header><div class="brand">MeshGraph ILS</div>'
+            "<nav>%s</nav></header>\n"
+            "<main>%s</main>\n"
+            "<footer>MeshGraph ILS &middot; a MeSH-grounded knowledge graph "
+            "serving PubMed, CatLine/SerLine MARC records, preprints, "
+            "trials, chemicals and drug products &middot; "
+            "OPAC %s &middot; the <a href=\"/opac/about\">machine face</a> "
+            "is this server's JSON API</footer>\n"
+            "</body>\n</html>\n"
+            % (_esc(title), htmx, nav, body, _VERSION))
+
+
+def _card(work):
+    """One work as a structured card (the honest badge included)."""
+    wid = work.get("work_id", "")
+    return (
+        '<article class="work">\n'
+        '<h3><a href="/ui/citation/%s">%s</a></h3>\n'
+        '<p class="meta">%s<span class="badge">%s</span></p>\n'
+        "</article>\n"
+        % (_esc(wid), _esc(work.get("title", "")),
+           _esc(" / ".join(x for x in (work.get("first_author", ""),
+                                       work.get("year", "")) if x)),
+           _esc(work.get("status", ""))))
+
+
+def _err_page(status, message):
+    body = ("<h1>%d</h1>\n<p>%s</p>\n"
+            '<p><a href="/">Home</a></p>\n' % (status, _esc(message)))
+    return status, _page("%d" % status, body)
+
+
+def _err_body(status, message):
+    """Fragment error (for partials): honest text, no page shell."""
+    return ('<section id="results" aria-live="polite">\n'
+            "<h2>Error %d</h2>\n<p>%s</p>\n</section>\n"
+            % (status, _esc(message)))
+
+
+# ---------------------------------------------------------------- home
+
+
+def home():
+    body = (
+        "<h1>MeshGraph ILS</h1>\n"
+        "<p class=\"lede\">A MeSH-grounded knowledge graph: PubMed, "
+        "CatLine/SerLine MARC records, medRxiv/bioRxiv preprints, "
+        "ClinicalTrials.gov trials, RxNorm chemicals and drug products, "
+        "served from one curated graph.</p>\n"
+        "<section>\n<h2>Start browsing</h2>\n"
+        "<p>Navigation today: descriptors, the MeSH tree, facets, records. "
+        "Free-text search ships with the title-level index layer "
+        "(in build) - this page will say so honestly until it exists.</p>\n"
+        "<ul class=\"entries\">\n"
+        '<li><a href="/ui/mesh/D009157">Myasthenia Gravis</a> '
+        "- the project anchor descriptor (D009157)</li>\n"
+        '<li><a href="/ui/tree/C10">Neurological Diseases</a> '
+        "- walk the MeSH tree from category C10</li>\n"
+        '<li><a href="/ui/about">About</a> - sources and currency</li>\n'
+        "</ul>\n</section>\n"
+        "<section>\n<h2>For machines</h2>\n"
+        "<p>Every page here has a JSON counterpart on the same server: "
+        '<code>/opac/mesh/&lt;dui&gt;</code>, '
+        '<code>/opac/tree/&lt;tn&gt;</code>, '
+        '<code>/opac/facet/&lt;dui&gt;</code>, '
+        '<code>/opac/citation/&lt;id&gt;</code>, '
+        '<code>/opac/abstract/&lt;id&gt;</code>, '
+        '<code>/opac/serial/&lt;form&gt;</code>, '
+        '<code>/opac/about</code>. GET only.</p>\n'
+        "</section>\n")
+    return 200, _page("MeshGraph ILS", body)
+
+
+# ---------------------------------------------------------------- about
+
+
+def about_page():
+    status, obj = _srv.about()
+    if status != 200:
+        return _err_page(status, "about unavailable")
+    rows = []
+    for s in obj.get("sources", []):
+        ls = s.get("last_success")
+        when = (datetime.fromtimestamp(ls, tz=timezone.utc)
+                .strftime("%Y-%m-%d %H:%M UTC") if ls else
+                "no successful refresh recorded yet")
+        rows.append("<tr><td>%s</td><td>%s</td><td>%s</td></tr>"
+                    % (_esc(s.get("source", "")),
+                       _esc(s.get("cadence", "")), _esc(when)))
+    body = (
+        "<h1>About</h1>\n"
+        '<blockquote class="ack">%s</blockquote>\n'
+        '<p class="notice">%s</p>\n'
+        "<section>\n<h2>Sources and refresh currency</h2>\n"
+        '<table class="about">\n<tr><th>Source</th><th>Cadence</th>'
+        "<th>Last successful refresh</th></tr>\n%s\n</table>\n"
+        "</section>\n"
+        '<p>The JSON face: <a href="/opac/about">/opac/about</a></p>\n'
+        % (_esc(obj.get("acknowledgment", "")),
+           _esc(obj.get("notice", "")), "".join(rows)))
+    return 200, _page("About", body, active="about")
+
+
+# ---------------------------------------------------------------- mesh
+
+
+def mesh_page(dui, qs_version=""):
+    bstat, browsed = _srv.browse(_srv.DB, dui, qs_version)
+    if bstat != 200 or not browsed.get("results"):
+        return _err_page(404, "descriptor not found: %s" % dui)
+    head = browsed["results"][0]
+    version = browsed.get("version", "")
+    trees = "".join('<li><a href="/ui/tree/%s">%s</a></li>\n'
+                    % (_esc(t), _esc(t))
+                    for t in head.get("tree", [])) or "<li>(none)</li>\n"
+    fstat, faceted = _srv.facet(_srv.DB, dui, "", "", "")
+    if fstat == 200:
+        works = faceted.get("results", [])
+        cards = "".join(_card(w) for w in works) or (
+            "<p>No indexed works in the current window.</p>\n")
+        facet_line = ('<p class="more"><a href="/ui/facet/%s">'
+                      "Faceted view &rarr;</a> "
+                      '<span class="count">%d in the display window</span></p>'
+                      % (_esc(dui), len(works)))
+    else:
+        cards = "<p>Works preview unavailable (projection).</p>\n"
+        facet_line = ('<p class="more"><a href="/ui/facet/%s">'
+                      "Faceted view &rarr;</a></p>" % _esc(dui))
+    body = (
+        '<p class="crumb"><a href="/">Home</a> / descriptor</p>\n'
+        "<h1>%s</h1>\n"
+        '<p class="meta">DUI %s &middot; MeSH %s &middot; '
+        '<a href="/opac/mesh/%s">JSON</a></p>\n'
+        "<section>\n<h2>Tree numbers</h2>\n<ul class=\"trees\">\n%s</ul>\n"
+        "</section>\n"
+        "<section>\n<h2>Recent works</h2>\n%s\n%s\n</section>\n"
+        % (_esc(head.get("term", "")), _esc(dui), _esc(version),
+           _esc(dui), trees, cards, facet_line))
+    return 200, _page(head.get("term", dui), body)
+
+
+# ---------------------------------------------------------------- tree
+
+
+def tree_page(tnum, qs_version=""):
+    tstat, obj = _srv.tree(_srv.DB, tnum, qs_version)
+    if tstat == 400:
+        return _err_page(400, "bad tree number: %s" % tnum)
+    if tstat != 200:
+        return _err_page(tstat, "tree unavailable")
+    rows = obj.get("results", [])
+    parent = tnum.rsplit(".", 1)[0] if "." in tnum else ""
+    up = ('<p class="crumb"><a href="/">Home</a> / '
+          '<a href="/ui/tree/%s">parent %s</a></p>\n'
+          % (_esc(parent), _esc(parent))) if parent else (
+        '<p class="crumb"><a href="/">Home</a> / tree</p>\n')
+    if rows:
+        listing = "".join(
+            "<tr><td><a href=\"/ui/tree/%s\">%s</a></td>"
+            "<td><a href=\"/ui/mesh/%s\">%s</a></td></tr>\n"
+            % (_esc(r["tree_no"]), _esc(r["tree_no"]),
+               _esc(r["dui"]), _esc(r["term"]))
+            for r in rows)
+    else:
+        listing = ("<tr><td>%s</td><td>no descriptors in this subtree "
+                   "(an honest empty, never an error)</td></tr>\n"
+                   % _esc(tnum))
+    body = (
+        "%s"
+        "<h1>%s</h1>\n"
+        '<p class="meta">subtree of %s &middot; MeSH %s &middot; '
+        '<a href="/opac/tree/%s">JSON</a></p>\n'
+        "<table class=\"listing\">\n<tr><th>Tree number</th>"
+        "<th>Descriptor</th></tr>\n%s</table>\n"
+        % (up, _esc(obj.get("root", tnum)), _esc(tnum),
+           _esc(obj.get("version", "")), _esc(tnum), listing))
+    return 200, _page("Tree %s" % tnum, body)
+
+
+# ---------------------------------------------------------------- facet
+
+
+def _facet_body(dui, status, qual):
+    """The results section; used by both the full page and the partial."""
+    fstat, obj = _srv.facet(_srv.DB, dui, "", status, qual)
+    if fstat == 400:
+        return 400, _err_body(400, "bad qualifier: %s" % qual)
+    if fstat != 200:
+        return fstat, _err_body(fstat, "facet unavailable")
+    works = obj.get("results", [])
+    cards = "".join(_card(w) for w in works) or (
+        "<p>No works match this filter in the current window "
+        "(an honest empty).</p>\n")
+    return 200, (
+        '<section id="results" aria-live="polite">\n'
+        '<p class="count" id="facet-count">%d works in the display window '
+        "&middot; filter: %s &middot; refinement: %s</p>\n"
+        "%s\n</section>\n"
+        % (len(works),
+           _esc(obj.get("status_filter", "")),
+           _esc(obj.get("qual_filter", "") or "(none)"), cards))
+
+
+def facet_results_partial(dui, status, qual):
+    st, section = _facet_body(dui, status, qual)
+    return st, section
+
+
+def facet_page(dui, status, qual):
+    q = _esc(qual)
+    controls = (
+        '<nav class="controls" aria-label="facet filters">\n'
+        '<a href="/ui/facet/%s"%s>default indexing</a>\n'
+        '<a href="/ui/facet/%s?status=all"%s>all statuses</a>\n'
+        '<form method="get" action="/ui/facet/%s"%s>\n'
+        '<label for="qual">Qualifier (MeSH QUI, e.g. Q000193):</label>\n'
+        '<input type="text" id="qual" name="qual" value="%s">\n'
+        '<button type="submit">Narrow</button>\n</form>\n'
+        "</nav>\n"
+        % (_esc(dui), _htmx_attrs(),
+           _esc(dui), _htmx_attrs(), _esc(dui), _htmx_attrs(), q))
+    st, section = _facet_body(dui, status, qual)
+    body = (
+        '<p class="crumb"><a href="/">Home</a> / '
+        '<a href="/ui/mesh/%s">descriptor %s</a> / facet</p>\n'
+        "<h1>Facet: %s</h1>\n%s\n%s\n"
+        '<p class="more"><a href="/opac/facet/%s?status=%s&amp;qual=%s">'
+        "JSON</a></p>\n"
+        % (_esc(dui), _esc(dui), _esc(dui), controls, section,
+           _esc(dui), _esc(status), q))
+    return st, _page("Facet %s" % dui, body)
+
+
+# ---------------------------------------------------------------- citation
+
+
+def citation_page(work_id, meshsort=""):
+    cstat, obj = _srv.citation(_srv.DB, work_id, meshsort)
+    if cstat == 400:
+        return _err_page(400, "bad meshsort: %s" % meshsort)
+    if cstat != 200 or not obj.get("results"):
+        return _err_page(404, "no record for %s "
+                         "(an absent identifier is an empty answer)"
+                         % work_id)
+    r = obj["results"][0]
+    chips = "".join(
+        '<li class="chip"><a href="/ui/mesh/%s">%d &mdash; %s</a></li>\n'
+        % (_esc(d["dui"]), d.get("dn", 0),
+           _esc(d["term"] if d["term"] is not None else
+                "(dangling descriptor, term unresolved)"))
+        for d in r.get("descriptors", [])) or "<li>(none)</li>\n"
+    links = []
+    if r.get("doi"):
+        links.append('<a href="https://doi.org/%s">doi:%s</a>'
+                     % (_esc(r["doi"]), _esc(r["doi"])))
+    if r.get("pmcid"):
+        links.append('<a href="https://pmc.ncbi.nlm.nih.gov/articles/%s/">'
+                     "pmc:%s</a>" % (_esc(r["pmcid"]), _esc(r["pmcid"])))
+    if r.get("abs_ptr"):
+        links.append('<a href="/ui/abstract/%s">abstract</a>'
+                     % _esc(r["work_id"]))
+    links_html = (" &middot; ".join(links)) or "<em>no outbound links</em>"
+
+    def _cite_list(rows, total):
+        items = "".join(_card(w) for w in rows) or "<p>(none)</p>\n"
+        extra = (' <span class="count">showing %d of %d</span>'
+                 % (len(rows), total)) if total > len(rows) else ""
+        return items, extra
+
+    cites, cextra = _cite_list(r.get("citations", []),
+                               r.get("citations_total", 0))
+    cited, xextra = _cite_list(r.get("cited_by", []),
+                               r.get("cited_by_total", 0))
+    ms = r.get("meshsort", "dn")
+    toggle = ('<p class="controls">Sort headings: '
+              '<a href="/ui/citation/%s?meshsort=dn"%s>Dn order</a> &middot; '
+              '<a href="/ui/citation/%s?meshsort=az"%s>A&ndash;Z</a></p>\n'
+              % (_esc(r["work_id"]),
+                 ' class="active"' if ms == "dn" else "",
+                 _esc(r["work_id"]),
+                 ' class="active"' if ms == "az" else ""))
+    body = (
+        '<p class="crumb"><a href="/">Home</a> / record</p>\n'
+        "<h1>%s</h1>\n"
+        '<p class="byline">%s</p>\n'
+        '<p class="meta">%s &middot; <span class="badge">%s</span>'
+        " &middot; %s</p>\n"
+        "<section>\n<h2>MeSH headings%s</h2>\n%s\n<ul class=\"chips\">\n%s"
+        "</ul>\n</section>\n"
+        "<section>\n<h2>Outbound links</h2>\n<p>%s</p>\n</section>\n"
+        "<section>\n<h2>This work cites%s</h2>\n%s\n</section>\n"
+        "<section>\n<h2>Cited by%s</h2>\n%s\n</section>\n"
+        '<p class="more"><a href="/opac/citation/%s?meshsort=%s">JSON</a></p>\n'
+        % (_esc(r.get("title", "")), _esc(r.get("byline", "")),
+           _esc(r.get("year", "")), _esc(r.get("indexing_status", "")),
+           _esc(r.get("first_author", "")),
+           " (" + _esc(ms) + ")", toggle, chips, links_html,
+           cextra, cites, xextra, cited,
+           _esc(r["work_id"]), _esc(ms)))
+    return 200, _page(r.get("title", work_id), body)
+
+
+# ---------------------------------------------------------------- abstract
+
+
+def abstract_page(work_id):
+    astat, obj = _srv.abstract(work_id)
+    if astat == 503:
+        return _err_page(503, "abstracts unavailable (the abstracts "
+                         "sidecar is down; the record itself is intact)")
+    if astat != 200:
+        return _err_page(astat, "abstract unavailable")
+    text = obj.get("abstract", "")
+    if text:
+        paras = "".join("<p>%s</p>\n" % _esc(p)
+                        for p in text.split("\n") if p.strip())
+        rendered = ('<div class="abstract">\n%s</div>\n' % paras)
+    else:
+        rendered = ("<p>This work carries no abstract "
+                    "(an honest empty, never a placeholder).</p>\n")
+    body = (
+        '<p class="crumb"><a href="/">Home</a> / '
+        '<a href="/ui/citation/%s">record %s</a> / abstract</p>\n'
+        "<h1>Abstract</h1>\n%s\n"
+        % (_esc(work_id), _esc(work_id), rendered))
+    return 200, _page("Abstract %s" % work_id, body)
+
+
+# ---------------------------------------------------------------- serial
+
+
+def serial_page(form):
+    sstat, obj = _srv.serial(_srv.DB, form)
+    if sstat == 404:
+        return _err_page(404, "serial not found: %s" % form)
+    if sstat != 200:
+        return _err_page(sstat, "serial unavailable")
+    sucs = obj.get("succession", [])
+    if sucs:
+        srows = "".join(
+            "<tr><td>%s</td><td>%s</td><td><a href=\"/ui/serial/%s\">%s"
+            "</a></td><td>%s</td></tr>\n"
+            % (_esc(s.get("seq", "")), _esc(s.get("tag", "")),
+               _esc(s.get("to", "")), _esc(s.get("to", "")),
+               _esc(s.get("title", "")))
+            for s in sucs)
+        stable = ("<table class=\"listing\">\n<tr><th>Seq</th><th>Tag</th>"
+                  "<th>To</th><th>Title</th></tr>\n%s</table>\n" % srows)
+    else:
+        stable = "<p>No recorded successions.</p>\n"
+
+    def _conflict(rows, label):
+        if not rows:
+            return ""
+        items = "".join("<li>%s &mdash; %s</li>\n"
+                        % (_esc(c.get("cid", "")), _esc(c.get("title", "")))
+                        for c in rows)
+        return ("<section>\n<h2>%s</h2>\n<ul class=\"conflicts\">\n%s"
+                "</ul>\n<p class=\"count\">conflicting claims are listed, "
+                "never silently hidden</p>\n</section>\n" % (label, items))
+
+    body = (
+        '<p class="crumb"><a href="/">Home</a> / serial</p>\n'
+        "<h1>%s</h1>\n"
+        '<p class="meta">key %s &middot; '
+        '<a href="/opac/serial/%s">JSON</a></p>\n'
+        "<section>\n<h2>Succession</h2>\n%s\n</section>\n"
+        "%s%s"
+        % (_esc(obj.get("title", "")), _esc(obj.get("key", "")),
+           _esc(form), stable,
+           _conflict(obj.get("conflict"), "ISSN key conflicts"),
+           _conflict(obj.get("form_conflict"), "Form conflicts")))
+    return 200, _page(obj.get("title", form), body)
+
+
+# ---------------------------------------------------------------- router
+
+
+def route_ui(segs, qs, auth_header):
+    """Mirror of serve.route's dispatch for the human face.
+
+    Returns (status, html_str) for pages, or (status, bytes, ctype) for
+    static files (the serve.py patch distinguishes by tuple length).
+    auth_header is accepted for signature symmetry; the patron face
+    gates nothing (staff spaces stay on the JSON face).
+    """
+    if not segs or segs == [""]:
+        return home()
+    if segs[0] == "ui":
+        if len(segs) >= 3 and segs[1] == "static":
+            return _static("/".join(segs[2:]))
+        if len(segs) == 2 and segs[1] == "about":
+            return about_page()
+        if len(segs) == 3 and segs[1] == "mesh":
+            return mesh_page(segs[2], _one(qs, "version"))
+        if len(segs) == 3 and segs[1] == "tree":
+            return tree_page(segs[2], _one(qs, "version"))
+        if len(segs) == 3 and segs[1] == "facet":
+            return facet_page(segs[2], _one(qs, "status"),
+                              _one(qs, "qual"))
+        if (len(segs) == 4 and segs[1] == "facet"
+                and segs[3] == "results"):
+            return facet_results_partial(segs[2], _one(qs, "status"),
+                                         _one(qs, "qual"))
+        if len(segs) == 3 and segs[1] == "citation":
+            return citation_page(segs[2], _one(qs, "meshsort"))
+        if len(segs) == 3 and segs[1] == "abstract":
+            return abstract_page(segs[2])
+        if len(segs) == 3 and segs[1] == "serial":
+            return serial_page(segs[2])
+    return _err_page(404, "not found")

@@ -815,6 +815,19 @@ def _send_json(handler, status, obj, extra=()):
     handler.wfile.write(body)
 
 
+def _send_raw(handler, status, body, ctype):
+    """The UI face's sender (item 26, cycle 1): str (HTML) or bytes
+    (static) bodies with an explicit content type. The JSON face is
+    untouched - separate sender, separate namespace, no negotiation."""
+    if isinstance(body, str):
+        body = body.encode("utf-8")
+    handler.send_response(status)
+    handler.send_header("Content-Type", ctype)
+    handler.send_header("Content-Length", str(len(body)))
+    handler.end_headers()
+    handler.wfile.write(body)
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "ils-opac/1"
     protocol_version = "HTTP/1.1"
@@ -826,6 +839,31 @@ class Handler(BaseHTTPRequestHandler):
     disable_nagle_algorithm = True
 
     def do_GET(self):
+        # The human face (item 26, cycle 1): dispatch / and /ui/* to
+        # ui.route_ui BEFORE the JSON route. Lazy import (belt and
+        # suspenders: package form, direct form, then the module's own
+        # dir on sys.path) - no circular import at module load, and no
+        # dependency on the unit's launch shape.
+        u0 = urlsplit(self.path)
+        segs0 = [unquote(s) for s in u0.path.split("/") if s]
+        if not segs0 or segs0[0] == "ui":
+            try:
+                from ils.opac import ui
+            except ImportError:
+                try:
+                    import ui
+                except ImportError:
+                    sys.path.insert(
+                        0, os.path.dirname(os.path.abspath(__file__)))
+                    import ui
+            res = ui.route_ui(segs0, parse_qs(u0.query),
+                               self.headers.get("Authorization", ""))
+            if len(res) == 3:
+                _send_raw(self, res[0], res[1], res[2])
+            else:
+                _send_raw(self, res[0], res[1],
+                          "text/html; charset=utf-8")
+            return
         try:
             status, obj = route(self.path,
                                 self.headers.get("Authorization", ""))
