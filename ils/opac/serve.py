@@ -146,10 +146,11 @@ import json
 import logging
 import os
 import re
+import sqlite3
 import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import parse_qs, unquote, urlsplit
+from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 log = logging.getLogger("ils-opac")
 
@@ -756,6 +757,103 @@ def about():
                  "sources": sources}
 
 
+# --- The search companion (item 26, cycle 2): the read-only SQLite
+# FTS5 companion, the Dec 28 seam amendment ("projections + the
+# read-only search companion"). ILS_FTS_DB is read at CALL time (the
+# ILS_ABS_SIDECAR precedent) so tests and deploys retarget without
+# reimport. Absent companion = 503, the projection-unavailable
+# posture (an unreachable index never masquerades as an empty one).
+FTS_FIELDS = {
+    "title": ("title",),
+    "title,abstract": ("title", "abstract"),
+    "all": ("title", "title_alt", "title_uniform", "title_series",
+            "abstract"),
+}
+# bm25 per-column weights (the route's standing relevance contract):
+# the primary title leads; the unfilled columns are zeroed until
+# their pours exist. Column order = the companion schema's.
+FTS_WEIGHTS = (10.0, 0.0, 0.0, 0.0, 0.0)
+SEARCH_Q_CAP = 256
+SEARCH_LIMIT_DEFAULT = 20
+SEARCH_LIMIT_MAX = 100
+SEARCH_OFFSET_MAX = 10000
+
+
+def _int_param(raw, default, cap):
+    """Sanitized int query param: default when absent, capped, None
+    (-> the caller 400s) when malformed or negative."""
+    if raw in ("", None):
+        return default
+    try:
+        v = int(raw)
+    except (TypeError, ValueError):
+        return None
+    if v < 0:
+        return None
+    return min(v, cap)
+
+
+def search(q, fields="title", limit="", offset=""):
+    """GET /opac/search?q=&fields=&limit=&offset= (item 26, cycle 2).
+
+    THE QUERY GATE (fail loud, never fail-open - the fuzz panel's
+    pathological set exists to bite this): length-capped UTF-8,
+    fields whitelisted, ints sanitized, and an FTS5 MATCH syntax
+    error is answered 400 with the engine's own reason, never a 500
+    and never a permissive fallback. An empty query is an honest
+    empty (the descriptor-lookup convention). Per-request read-only
+    connection (sqlite connections are not thread-safe to share;
+    the open is cheap, the page cache is the OS's).
+    """
+    if fields not in FTS_FIELDS:
+        return 400, {"error": "bad fields"}
+    try:
+        q = "" if q is None else str(q)
+    except Exception:
+        return 400, {"error": "bad query"}
+    if len(q.encode("utf-8")) > SEARCH_Q_CAP:
+        return 400, {"error": "bad query",
+                     "detail": "query over %d bytes" % SEARCH_Q_CAP}
+    lim = _int_param(limit, SEARCH_LIMIT_DEFAULT, SEARCH_LIMIT_MAX)
+    off = _int_param(offset, 0, SEARCH_OFFSET_MAX)
+    if lim is None or off is None:
+        return 400, {"error": "bad limit/offset"}
+    if not q.strip():
+        return 200, {"q_len": 0, "fields": fields, "total": 0,
+                     "results": [], "limit": lim, "offset": off}
+    path = os.environ.get("ILS_FTS_DB",
+                          "/var/lib/ils/fts/companion.sqlite")
+    if not os.path.isfile(path):
+        return 503, {"error": "search unavailable"}
+    if fields == "all":
+        match = q
+    else:
+        match = "{%s} : (%s)" % (" ".join(FTS_FIELDS[fields]), q)
+    uri = "file:%s?mode=ro" % quote(path)
+    db = sqlite3.connect(uri, uri=True)
+    try:
+        try:
+            total = db.execute(
+                "SELECT count(*) FROM works WHERE works MATCH ?",
+                (match,)).fetchone()[0]
+            rows = db.execute(
+                "SELECT work_id, title, status, year, first_author,"
+                " snippet(works, 0, '', '', ' ... ', 14) FROM works"
+                " WHERE works MATCH ?"
+                " ORDER BY bm25(works, %s) LIMIT ? OFFSET ?"
+                % ", ".join(str(w) for w in FTS_WEIGHTS),
+                (match, lim, off)).fetchall()
+        except sqlite3.OperationalError as exc:
+            return 400, {"error": "bad query", "detail": str(exc)}
+    finally:
+        db.close()
+    results = [{"work_id": r[0], "title": r[1], "status": r[2],
+                "year": r[3], "first_author": r[4], "snippet": r[5]}
+               for r in rows]
+    return 200, {"q_len": len(q), "fields": fields, "total": total,
+                 "results": results, "limit": lim, "offset": off}
+
+
 def _auth_class(auth_header):
     """Bearer token -> its class; None when missing/unknown (401)."""
     if not auth_header.startswith("Bearer "):
@@ -807,6 +905,9 @@ def route(path_and_query, auth_header):
         return abstract(segs[2])
     if len(segs) == 3 and segs[0] == "opac" and segs[1] == "serial":
         return serial(db, segs[2])
+    if len(segs) == 2 and segs[0] == "opac" and segs[1] == "search":
+        return search(_one(qs, "q"), _one(qs, "fields") or "title",
+                      _one(qs, "limit"), _one(qs, "offset"))
     if (len(segs) == 4 and segs[0] == "staff" and segs[1] == "space"
             and segs[3] == "count"):
         return staff_space_count(db, segs[2], auth_header)

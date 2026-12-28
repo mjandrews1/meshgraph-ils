@@ -154,7 +154,8 @@ def test_01_home_renders():
 
 def test_02_home_honest_search_disclosure():
     _, html = _page("/")
-    assert "Free-text search ships with the title-level index layer" in html
+    assert "Search titles" in html  # the search box is live
+    assert "Free-text search is live: titles today" in html
 
 
 def test_03_no_htmx_tag_when_asset_absent():

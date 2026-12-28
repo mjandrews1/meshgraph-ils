@@ -23,6 +23,7 @@ Discipline notes:
 import os
 from datetime import datetime, timezone
 from html import escape
+from urllib.parse import urlencode
 
 try:
     from ils.opac import serve as _srv
@@ -136,10 +137,17 @@ def home():
         "CatLine/SerLine MARC records, medRxiv/bioRxiv preprints, "
         "ClinicalTrials.gov trials, RxNorm chemicals and drug products, "
         "served from one curated graph.</p>\n"
-        "<section>\n<h2>Start browsing</h2>\n"
-        "<p>Navigation today: descriptors, the MeSH tree, facets, records. "
-        "Free-text search ships with the title-level index layer "
-        "(in build) - this page will say so honestly until it exists.</p>\n"
+        "<section>\n<h2>Search</h2>\n"
+        '<form method="get" action="/ui/search" class="searchbox">\n'
+        '<label for="q">Search titles</label>\n'
+        '<input type="search" id="q" name="q" '
+        'placeholder="e.g. gout kidney">\n'
+        '<button type="submit">Search</button>\n</form>\n'
+        "<p>Free-text search is live: titles today; abstracts join "
+        "when their pour arrives; alternate, uniform and series "
+        "titles when their loader slice lands. The MeSH tree and "
+        "facets remain the precision instruments for navigation.</p>\n"
+        "<h2>Start browsing</h2>\n"
         "<ul class=\"entries\">\n"
         '<li><a href="/ui/mesh/D006073">Gout</a> '
         "- a sample descriptor (D006073)</li>\n"
@@ -462,6 +470,75 @@ def serial_page(form):
     return 200, _page(obj.get("title", form), body)
 
 
+# ---------------------------------------------------------------- search
+
+
+def search_page(q, fields, limit, offset):
+    """The search results page (item 26, cycle 2). The gate's honest
+    400s render as error pages; the count lives in the ARIA live
+    region (the facet page's accessibility contract); pagination
+    preserves the query. The machine face serves the same data at
+    /opac/search."""
+    q = q or ""
+    fields = fields or "title"
+    sstat, obj = _srv.search(q, fields, limit, offset)
+    if sstat == 400:
+        detail = obj.get("detail") or obj.get("error", "bad request")
+        return _err_page(400, "bad search: %s" % detail)
+    if sstat != 200:
+        return _err_page(sstat, "search unavailable (the companion is"
+                         " down or not yet poured)")
+    works = obj.get("results", [])
+    if works:
+        cards = "".join(_card(w) for w in works)
+    else:
+        cards = ('<p>No works match "<strong>%s</strong>" '
+                 "(an honest empty).</p>\n" % _esc(q))
+    total = obj.get("total", 0)
+    off = obj.get("offset", 0)
+    lim = obj.get("limit", 20)
+
+    def _url(**over):
+        p = {"q": q, "fields": fields, "limit": str(lim),
+             "offset": str(off)}
+        p.update(over)
+        return "/ui/search?" + urlencode(p)
+
+    prev = ('<a href="%s">&larr; previous</a>\n' % _url(offset=str(
+        max(0, off - lim)))) if off > 0 else ""
+    nxt = ('<a href="%s">next &rarr;</a>\n' % _url(
+        offset=str(off + lim))) if off + lim < total else ""
+    page_links = ('<p class="controls">%s%s <span class="count">'
+                  "showing %d-%d of %d</span></p>\n"
+                  % (prev, nxt, off + 1, off + len(works), total)
+                  if works else "")
+    toggles = "".join(
+        '<a href="/ui/search?%s"%s>%s</a>\n'
+        % (urlencode({"q": q, "fields": f}),
+           ' class="active"' if f == fields else "", label)
+        for f, label in (("title", "titles"),
+                         ("title,abstract", "titles+abstracts"),
+                         ("all", "all fields")))
+    body = (
+        '<p class="crumb"><a href="/">Home</a> / search</p>\n'
+        "<h1>Search</h1>\n"
+        '<form method="get" action="/ui/search" class="searchbox">\n'
+        '<label for="q">Search</label>\n'
+        '<input type="search" id="q" name="q" value="%s">\n'
+        '<button type="submit">Search</button>\n</form>\n'
+        '<nav class="controls" aria-label="search fields">%s</nav>\n'
+        '<section id="results" aria-live="polite">\n'
+        '<p class="count">%d works in the display window '
+        "&middot; field: %s</p>\n"
+        "%s\n</section>\n%s\n"
+        '<p class="more"><a href="/opac/search?%s">JSON</a></p>\n'
+        % (_esc(q), toggles, len(works), _esc(fields),
+           cards, page_links,
+           urlencode({"q": q, "fields": fields,
+                      "limit": str(lim), "offset": str(off)})))
+    return 200, _page("Search", body)
+
+
 # ---------------------------------------------------------------- router
 
 
@@ -497,4 +574,7 @@ def route_ui(segs, qs, auth_header):
             return abstract_page(segs[2])
         if len(segs) == 3 and segs[1] == "serial":
             return serial_page(segs[2])
+        if len(segs) == 2 and segs[1] == "search":
+            return search_page(_one(qs, "q"), _one(qs, "fields"),
+                               _one(qs, "limit"), _one(qs, "offset"))
     return _err_page(404, "not found")
