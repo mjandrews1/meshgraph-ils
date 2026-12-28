@@ -62,8 +62,8 @@ def _pour_to_tmp():
 
 
 def test_01_pours_every_row():
-    path, n = _pour_to_tmp()
-    assert n == 3
+    path, res = _pour_to_tmp()
+    assert res["rows"] == 3
     db = sqlite3.connect(path)
     rows = db.execute(
         "SELECT work_id, title, status, year, first_author FROM works"
@@ -109,15 +109,26 @@ def test_04_reserved_columns_present_but_empty():
     db.close()
 
 
-def test_05_titleless_row_fails_loud():
-    bad = [("PMID_X", "", "2026", "medline_indexed", "", "A", "A",
-            "", "")]
-    try:
-        fts_pour.pour(StubConn(bad),
-                      os.path.join(tempfile.mkdtemp(), "c.sqlite"))
-        raise AssertionError("titleless row must abort the pour")
-    except ValueError as exc:
-        assert "titleless" in str(exc)
+def test_05_titleless_rows_skip_count_report():
+    # The LIVE CORRECTION contract (PMID_12489561 met live): titleless
+    # and whitespace-only titles are counted-and-sampled in the census,
+    # never poured, never silent, never a pour abort (the loader's own
+    # titleless precedent).
+    bad = [
+        ("PMID_X", "", "2026", "medline_indexed", "", "A", "A", "", ""),
+        ("PMID_Y", "   ", "2026", "medline_indexed", "", "B", "B", "", ""),
+    ]
+    d = tempfile.mkdtemp()
+    path = os.path.join(d, "c.sqlite")
+    res = fts_pour.pour(StubConn(ROWS + bad), path)
+    assert res["rows"] == 3
+    assert res["skipped_titleless"] == 2
+    assert res["skipped_sample"] == ["PMID_X", "PMID_Y"]
+    db = sqlite3.connect(path)
+    ids = [r[0] for r in db.execute(
+        "SELECT work_id FROM works ORDER BY work_id").fetchall()]
+    assert "PMID_X" not in ids and "PMID_Y" not in ids
+    db.close()
 
 
 def test_06_empty_projection_refuses():
@@ -131,8 +142,8 @@ def test_06_empty_projection_refuses():
 
 def test_07_rebuild_replaces_not_merges():
     path, _ = _pour_to_tmp()
-    n2 = fts_pour.pour(StubConn(ROWS[:2]), path)
-    assert n2 == 2
+    res2 = fts_pour.pour(StubConn(ROWS[:2]), path)
+    assert res2["rows"] == 2
     db = sqlite3.connect(path)
     n = db.execute("SELECT count(*) FROM works").fetchone()[0]
     assert n == 2
