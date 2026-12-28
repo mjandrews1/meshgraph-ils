@@ -95,6 +95,7 @@ def pour(conn, db_path, consts=("GE", "GT")):
     db = sqlite3.connect(tmp)
     db.execute(SCHEMA)
     n = 0
+    skipped = []
     batch = []
 
     def flush():
@@ -109,11 +110,18 @@ def pour(conn, db_path, consts=("GE", "GT")):
         if len(r) < 9:
             raise ValueError("citation row too short: %r" % (r[:1],))
         work_id, title = r[0], r[1]
-        if not title:
-            # The space carries no titleless works by construction
-            # (the loaders' no-title aborts); a titleless row here is
-            # a projection surprise, not a skip class.
-            raise ValueError("titleless citation row: %r" % (work_id,))
+        if not str(title).strip():
+            # LIVE CORRECTION (Dec 28 2026): the projection DOES carry
+            # titleless rows (first met live: PMID_12489561 - the
+            # original "not a skip class" abort was theory, and the
+            # live pour falsified it in one run). A work with no
+            # title has no terms for TITLE search; the honest handling
+            # is the pubmed loader's own titleless precedent - count,
+            # sample, report in the manifest - never a silent skip and
+            # never a pour abort. Whitespace-only titles are the same
+            # class (stricter than the loader's gate, on purpose).
+            skipped.append(str(work_id))
+            continue
         batch.append((str(title), "", "", "", "",
                       str(work_id), str(r[3]), str(r[2]), str(r[5])))
         n += 1
@@ -131,9 +139,11 @@ def pour(conn, db_path, consts=("GE", "GT")):
         sha = hashlib.sha256(f.read()).hexdigest()
     dt = time.time() - t0
     size = os.path.getsize(db_path)
-    print("fts-pour: OK rows=%d bytes=%d sha256=%s secs=%.1f path=%s"
-          % (n, size, sha, dt, db_path))
-    return n
+    print("fts-pour: OK rows=%d skipped_titleless=%d skipped_first=%s"
+          " bytes=%d sha256=%s secs=%.1f path=%s"
+          % (n, len(skipped), skipped[:10], size, sha, dt, db_path))
+    return {"rows": n, "skipped_titleless": len(skipped),
+            "skipped_sample": skipped[:10]}
 
 
 def main():
