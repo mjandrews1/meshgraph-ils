@@ -12,6 +12,15 @@ import sqlite3
 import sys
 import tempfile
 
+# The house dialect (test_opac_service.py): REPO_ROOT-derived paths.
+# fts_pour lives in ils/tools/ (NOT this file's dir) - the flat-staging
+# rehearsal had both files side by side, the repo does not; the guest
+# run found this (collection ImportError), the honest catch.
+REPO_ROOT = os.path.dirname(
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+TOOLS_PATH = os.path.join(REPO_ROOT, "ils", "tools")
+if os.path.isdir(TOOLS_PATH):
+    sys.path.insert(0, TOOLS_PATH)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import fts_pour  # noqa: E402
