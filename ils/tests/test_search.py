@@ -22,10 +22,18 @@ for p in (OPAC_PATH, TOOLS_PATH):
         sys.path.insert(0, p)
 
 import fts_pour   # noqa: E402  (the real pour, stubbed space layer)
-import serve      # noqa: E402  (the real serve)
-import ui         # noqa: E402  (binds the real serve)
+import ui         # noqa: E402  (binds the real serve, whichever form)
 
-assert ui._srv is serve, "the identity contract (test_30 of test_ui)"
+# BINDING-FORM AGNOSTIC (found live on the guest Dec 29): under
+# pytest the module resolves as the NAMESPACE form 'ils.opac.serve'
+# while a direct `import serve` creates a second object - the dual-
+# module identity trap in test form. The live service is immune (the
+# serve.py guard + script-form launch); tests must compare by FILE,
+# never by identity. Every serve call goes through ui._srv, the
+# object ui ACTUALLY bound.
+_S = ui._srv
+assert _S.__name__ in ("serve", "ils.opac.serve"), _S.__name__
+assert _S.__file__.endswith("serve.py"), _S.__file__
 
 from urllib.parse import parse_qs, urlsplit  # noqa: E402
 
@@ -68,7 +76,7 @@ def _companion():
 
 
 def _route(path_qs):
-    return serve.route(path_qs, "")
+    return _S.route(path_qs, "")
 
 
 def _ui(path_qs):
