@@ -88,7 +88,7 @@ def test_03_pathological_verdicts():
     by_q = {e["q"]: e for e in out}
     assert by_q["gout AND"]["verdict"] == "honest"
     assert by_q["gout AND"]["status"] == 400
-    assert by_q["x" * 300]["verdict"] == "honest"   # 400 over the cap
+    assert by_q["x" * 80]["verdict"] == "honest"  # 400 over cap; q[:80]
     assert by_q["the"]["verdict"] == "honest"      # 200 high-df
     assert by_q["the"]["total"] == 2
     assert by_q["patients"]["verdict"] == "UNEXPECTED"  # the 5xx sim
