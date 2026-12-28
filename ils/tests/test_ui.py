@@ -333,6 +333,21 @@ def test_29_everything_escaped_in_status():
     assert "<img>" not in html
 
 
+# ---- the dual-import identity contract (found live Dec 28: the
+# script-form service made ui bind a SHADOW serve module whose DB was
+# None; JSON pages 200, UI pages 500. The cure: serve.py registers
+# itself under "serve" at module load. These pin the contract.)
+
+def test_30_serve_identity_no_shadow():
+    assert ui._srv is sys.modules["serve"]
+
+
+def test_31_dual_import_guard_present():
+    with open(os.path.join(OPAC_PATH, "serve.py"), encoding="utf-8") as f:
+        src = f.read()
+    assert 'sys.modules.setdefault("serve"' in src
+
+
 # ------------------------------------------------- rehearsal main()
 
 def main():

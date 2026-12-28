@@ -153,6 +153,17 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 log = logging.getLogger("ils-opac")
 
+# Dual-import identity guard (item 26, found live Dec 28 2026): when
+# this file runs AS A SCRIPT (the service form) Python loads it as
+# __main__, and a later `import serve` (ui.py's fallback) would create
+# a SECOND, shadow module object - same code, fresh module globals -
+# whose DB is None while the running copy holds the real connection.
+# The live bug: JSON pages answered by the original (healthy, 200),
+# UI pages answered via the shadow (DB=None -> 500). Registering the
+# running module under its own name makes every later `import serve`
+# bind THIS object. No-op when imported normally (sys.modules has it).
+sys.modules.setdefault("serve", sys.modules[__name__])
+
 # NOTE: no top-level `import tarantool` - the module must import on
 # machines without the client (the engine-free service tests stub the
 # space layer); TarantoolDB._connect imports it lazily.
