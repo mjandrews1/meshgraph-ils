@@ -843,26 +843,52 @@ class Handler(BaseHTTPRequestHandler):
         # ui.route_ui BEFORE the JSON route. Lazy import (belt and
         # suspenders: package form, direct form, then the module's own
         # dir on sys.path) - no circular import at module load, and no
-        # dependency on the unit's launch shape.
+        # dependency on the unit's launch shape. THE ENVELOPE (found
+        # live Dec 28: a raising UI page dropped the connection with an
+        # empty reply instead of answering; the JSON face always had
+        # this - the UI face gets the same honest posture): any UI
+        # failure renders a real page, and the journal carries the
+        # traceback. The error pages are INLINE: they must render even
+        # if ui itself is the thing that broke.
         u0 = urlsplit(self.path)
         segs0 = [unquote(s) for s in u0.path.split("/") if s]
         if not segs0 or segs0[0] == "ui":
             try:
-                from ils.opac import ui
-            except ImportError:
                 try:
-                    import ui
+                    from ils.opac import ui
                 except ImportError:
-                    sys.path.insert(
-                        0, os.path.dirname(os.path.abspath(__file__)))
-                    import ui
-            res = ui.route_ui(segs0, parse_qs(u0.query),
-                               self.headers.get("Authorization", ""))
-            if len(res) == 3:
-                _send_raw(self, res[0], res[1], res[2])
-            else:
-                _send_raw(self, res[0], res[1],
-                          "text/html; charset=utf-8")
+                    try:
+                        import ui
+                    except ImportError:
+                        sys.path.insert(
+                            0, os.path.dirname(os.path.abspath(__file__)))
+                        import ui
+                res = ui.route_ui(segs0, parse_qs(u0.query),
+                                  self.headers.get("Authorization", ""))
+                if len(res) == 3:
+                    _send_raw(self, res[0], res[1], res[2])
+                else:
+                    _send_raw(self, res[0], res[1],
+                              "text/html; charset=utf-8")
+            except ProjectionUnavailable:
+                _send_raw(self, 503, (
+                    "<!DOCTYPE html><html lang=\"en\"><head>"
+                    "<meta charset=\"utf-8\"><title>503</title></head>"
+                    "<body><h1>503</h1><p>The catalog's data layer is "
+                    "unreachable right now. Nothing is wrong with the "
+                    "page you asked for.</p>"
+                    "<p><a href=\"/\">Home</a></p></body></html>"),
+                    "text/html; charset=utf-8")
+            except Exception:
+                log.exception("ui internal error: %s", self.path)
+                _send_raw(self, 500, (
+                    "<!DOCTYPE html><html lang=\"en\"><head>"
+                    "<meta charset=\"utf-8\"><title>500</title></head>"
+                    "<body><h1>500</h1><p>Something failed while "
+                    "rendering this page. The failure is recorded in "
+                    "the server log.</p>"
+                    "<p><a href=\"/\">Home</a></p></body></html>"),
+                    "text/html; charset=utf-8")
             return
         try:
             status, obj = route(self.path,
