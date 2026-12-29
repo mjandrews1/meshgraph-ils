@@ -96,6 +96,21 @@ def test_02b_rotated_journals_excluded_from_the_sweep():
     assert set(j) == {"erm", "circ"}
 
 
+def test_02c_binary_gld_falls_to_glob_without_crash():
+    # CATCH #19 (the first live run): the guest's gld is BINARY bytes -
+    # a text-mode open died on UnicodeDecodeError (a ValueError, not an
+    # OSError). Binary bytes must fall through to the glob path and
+    # never crash the payload.
+    d = _stage()
+    gld = os.path.join(d, "bin.gld")
+    with open(gld, "wb") as f:
+        f.write(bytes(range(256)) * 8)
+    needles.GLD = gld
+    open(os.path.join(d, "erm.mjl"), "w").close()
+    j = needles.journals_from_gld(needles.GLD)
+    assert set(j) == {"erm"}
+
+
 def test_03_crash_parse_clean_and_crashed():
     assert needles.parse_crash(MJL_CLEAN) == (0, 0)
     assert needles.parse_crash(MJL_CRASHED) == (1, 0)

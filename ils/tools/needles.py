@@ -75,17 +75,19 @@ def _write(body):
 
 def journals_from_gld(gld_path):
     """Region -> journal file. The gld is BINARY (found live Dec 29:
-    the pre-arm paste showed binary bytes, so the tolerant text parse
-    never matches on this instance and the glob below is the live
-    path; the text shapes stay for instances that do carry text glds).
-    Globs the instance dir for CURRENT journals ONLY - endswith,
-    because rotated journals (<region>.mjl_<timestamp>) live beside
-    them and an old rotation's state is not the live region's state
-    (a rotated journal could RED-falsely)."""
+    the pre-arm paste showed binary bytes; the first live run caught
+    the text-mode open dying on it - catch #19) - so read BYTES and
+    decode with replace: the tolerant text parse then finds nothing
+    in the garbage and the glob below is the live path. The text
+    shapes stay for instances that do carry text glds. Globs for
+    CURRENT journals ONLY - endswith, because rotated journals
+    (<region>.mjl_<timestamp>) live beside them and an old rotation's
+    state is not the live region's state (a rotated journal could
+    RED-falsely)."""
     found = {}
     try:
-        with open(gld_path) as f:
-            text = f.read()
+        with open(gld_path, "rb") as f:
+            text = f.read().decode("utf-8", "replace")
         for m in re.finditer(
                 r'(?:REGION|region)\s+(\S+)[^\n]*?JOURNAL[^\n]*?'
                 r'FILENAME\s*=\s*"([^"]+)"', text):
