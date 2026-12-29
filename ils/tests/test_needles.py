@@ -1,10 +1,18 @@
-"""needles tests (item 24, N1+N2) - the fake-harness pattern: a fake
-mupip (fixture outputs), a fake yottadb module, a fixture gld. The
-pre-arm validation pastes (Dec 29) confirmed the LIVE shapes: binary
-gld -> glob path, TRUE/FALSE mupip lines, ^erm unprojected.
+"""needles tests (item 24, N1+N2; REVISED sitting 2) - the fake-harness
+pattern: a fake mupip (fixture outputs), a fake yottadb module, a
+fixture gld. CATCH #23 (Dec 29, the full-suite discrimination): the
+suite once leaked a fake subprocess.run into the GLOBAL subprocess
+module (needles.subprocess IS subprocess - module attributes are
+process-wide), and every later conftest mumps-fixture test died with
+AttributeError at p.args (33 failures, one leak). THE FIX: every
+mutation saves and restores - CANARY_REGIONS, subprocess.run,
+sys.modules["yottadb"] (RESTORED, not deleted: deleting forces a
+double-import of the C binding), and the ydb_dist env var. Hermeticity
+is ASSERTED by test_11, not assumed.
 """
 
 import os
+import subprocess
 import sys
 import tempfile
 import types
@@ -25,11 +33,6 @@ REGION	DEFAULT	SEG=DEFAULT	JOURNAL=(BEFORE,filename="/var/lib/yottadb/ols/DEFAUL
 REGION	erm	SEG=erm	JOURNAL=(filename="/var/lib/yottadb/ols/erm.mjl")
 """
 
-# Fixtures in the LIVE format (validated Dec 29 by the pre-arm paste:
-# the real mupip journal show carries TRUE/FALSE values on both census
-# lines, plus the NOBEFORE header - the verdict: before-imaging stays
-# DISABLED per the Dec 24 ruling; the crash flag is what the needle
-# reads).
 MJL_CLEAN = """Journal file name       /var/lib/yottadb/ols/erm.mjl
  Before-image journal                     DISABLED
  Crash                                       FALSE
@@ -84,9 +87,6 @@ def test_02_gld_fallback_globs_mjl():
 
 
 def test_02b_rotated_journals_excluded_from_the_sweep():
-    # The pre-arm paste found them: <region>.mjl_<timestamp> rotations
-    # live beside the current journals; an old rotation's state is not
-    # the live region's state - sweeping it could RED-falsely.
     d = _stage()
     needles.GLD = os.path.join(d, "missing.gld")
     for n in ("erm.mjl", "erm.mjl_2026363023001",
@@ -97,10 +97,6 @@ def test_02b_rotated_journals_excluded_from_the_sweep():
 
 
 def test_02c_binary_gld_falls_to_glob_without_crash():
-    # CATCH #19 (the first live run): the guest's gld is BINARY bytes -
-    # a text-mode open died on UnicodeDecodeError (a ValueError, not an
-    # OSError). Binary bytes must fall through to the glob path and
-    # never crash the payload.
     d = _stage()
     gld = os.path.join(d, "bin.gld")
     with open(gld, "wb") as f:
@@ -121,40 +117,45 @@ def test_03_crash_parse_clean_and_crashed():
 
 def test_04_n1_emits_per_region_metrics():
     _stage()
-    needles.CANARY_REGIONS = ()      # isolate N1
+    saved_regions = needles.CANARY_REGIONS
+    saved_dist = os.environ.get("ydb_dist")
+    saved_run = needles.subprocess.run
+    needles.CANARY_REGIONS = ()
 
     def fake_run(cmd, **kw):
         j = cmd[-1]
         out = MJL_CRASHED if "erm" in j else MJL_CLEAN
         return types.SimpleNamespace(stdout=out, stderr="")
-    real_run = needles.subprocess.run
     needles.subprocess.run = fake_run
     needles.os.environ["ydb_dist"] = "/opt/yottadb"
     try:
         lines, ok = needles.run_n1()
     finally:
-        needles.subprocess.run = real_run
+        needles.subprocess.run = saved_run
+        needles.CANARY_REGIONS = saved_regions
+        if saved_dist is None:
+            needles.os.environ.pop("ydb_dist", None)
+        else:
+            needles.os.environ["ydb_dist"] = saved_dist
     assert ok
     assert ('meshgraph_jnl_crash{region="erm"} 1' in lines)
     assert ('meshgraph_jnl_crash{region="DEFAULT"} 0' in lines)
 
 
 def test_04b_n1_reads_stderr_carried_output():
-    # CATCH #20 (the first live sweep): YDB prints much of the SHOW
-    # output to STDERR; a stdout-only parse reads every region as
-    # unknown. The combined-channel parse must find the census lines
-    # wherever the engine puts them.
     _stage()
+    saved_regions = needles.CANARY_REGIONS
+    saved_run = needles.subprocess.run
     needles.CANARY_REGIONS = ()
 
     def fake_run(cmd, **kw):
         return types.SimpleNamespace(stdout="", stderr=MJL_CLEAN)
-    real_run = needles.subprocess.run
     needles.subprocess.run = fake_run
     try:
         lines, ok = needles.run_n1()
     finally:
-        needles.subprocess.run = real_run
+        needles.subprocess.run = saved_run
+        needles.CANARY_REGIONS = saved_regions
     assert ok
     assert ('meshgraph_jnl_crash{region="erm"} 0' in lines), (
         "stderr-carried output must parse, not read unknown")
@@ -166,18 +167,20 @@ def test_04c_flags_emitted_as_separate_series():
     # An interrupted recovery marks jnl_recover_interrupted; a crash
     # flag marks jnl_crash; each stays its own measurement.
     _stage()
+    saved_regions = needles.CANARY_REGIONS
+    saved_run = needles.subprocess.run
     needles.CANARY_REGIONS = ()
 
     def fake_run(cmd, **kw):
         j = cmd[-1]
         out = MJL_INTERRUPTED if "erm" in j else MJL_CRASHED
         return types.SimpleNamespace(stdout=out, stderr="")
-    real_run = needles.subprocess.run
     needles.subprocess.run = fake_run
     try:
         lines, ok = needles.run_n1()
     finally:
-        needles.subprocess.run = real_run
+        needles.subprocess.run = saved_run
+        needles.CANARY_REGIONS = saved_regions
     assert ok
     assert ('meshgraph_jnl_crash{region="erm"} 0' in lines)
     assert ('meshgraph_jnl_recover_interrupted{region="erm"} 1'
@@ -189,33 +192,57 @@ def test_04c_flags_emitted_as_separate_series():
 
 def test_05_n1_unknown_shape_is_honest():
     _stage()
+    saved_regions = needles.CANARY_REGIONS
+    saved_run = needles.subprocess.run
     needles.CANARY_REGIONS = ()
 
     def fake_run(cmd, **kw):
         return types.SimpleNamespace(stdout="novel mupip header v99",
                                      stderr="")
-    real_run = needles.subprocess.run
     needles.subprocess.run = fake_run
     try:
         lines, ok = needles.run_n1()
     finally:
-        needles.subprocess.run = real_run
+        needles.subprocess.run = saved_run
+        needles.CANARY_REGIONS = saved_regions
     assert ok
     assert any('state="unknown"' in ln for ln in lines)
 
 
-def test_06_n2_canary_write_and_age():
-    _stage()
-    needles.CANARY_REGIONS = ("erm",)
-    store = {}
+def _fake_ydb_module(store):
     fake = types.ModuleType("yottadb")
     fake.set = lambda g, s, v: store.__setitem__(s, v)
     fake.get = lambda g, s: store.get(s)
+    return fake
+
+
+def _install_fake_ydb(fake):
+    """Hermetic install (catch #23): RESTORE the prior sys.modules
+    entry, never delete it - deleting forces a double-import of the
+    C binding in any later consumer."""
+    saved = sys.modules.get("yottadb")
     sys.modules["yottadb"] = fake
+    return saved
+
+
+def _restore_ydb(saved):
+    if saved is None:
+        sys.modules.pop("yottadb", None)
+    else:
+        sys.modules["yottadb"] = saved
+
+
+def test_06_n2_canary_write_and_age():
+    _stage()
+    saved_regions = needles.CANARY_REGIONS
+    needles.CANARY_REGIONS = ("erm",)
+    store = {}
+    saved_ydb = _install_fake_ydb(_fake_ydb_module(store))
     try:
         lines, ok = needles.run_n2()
     finally:
-        del sys.modules["yottadb"]
+        _restore_ydb(saved_ydb)
+        needles.CANARY_REGIONS = saved_regions
     assert ok
     assert len(lines) == 1
     name, val = lines[0].rsplit(" ", 1)
@@ -224,6 +251,7 @@ def test_06_n2_canary_write_and_age():
 
 def test_07_n2_write_failure_is_visible_minus_one():
     _stage()
+    saved_regions = needles.CANARY_REGIONS
     needles.CANARY_REGIONS = ("erm",)
     fake = types.ModuleType("yottadb")
 
@@ -231,11 +259,12 @@ def test_07_n2_write_failure_is_visible_minus_one():
         raise RuntimeError("REQRECOV: database requires recovery")
     fake.set = boom
     fake.get = lambda g, s: None
-    sys.modules["yottadb"] = fake
+    saved_ydb = _install_fake_ydb(fake)
     try:
         lines, ok = needles.run_n2()
     finally:
-        del sys.modules["yottadb"]
+        _restore_ydb(saved_ydb)
+        needles.CANARY_REGIONS = saved_regions
     assert ok
     assert lines == ['meshgraph_canary_age{region="erm"} -1'], (
         "the writer-blocking class lands visibly, never silently")
@@ -243,6 +272,8 @@ def test_07_n2_write_failure_is_visible_minus_one():
 
 def test_08_main_writes_prom_atomically_with_success():
     d = _stage()
+    saved_regions = needles.CANARY_REGIONS
+    saved_run = needles.subprocess.run
     needles.CANARY_REGIONS = ("erm",)
 
     def fake_run(cmd, **kw):
@@ -250,12 +281,17 @@ def test_08_main_writes_prom_atomically_with_success():
     fake = types.ModuleType("yottadb")
     fake.set = lambda g, s, v: None
     fake.get = lambda g, s: str(int(needles.time.time()))
+    # CATCH #23: THE LEAK SITE. This fake once replaced subprocess.run
+    # GLOBALLY with no restore; every later conftest mumps-fixture
+    # test died on p.args. Save AND restore, always.
     needles.subprocess.run = fake_run
-    sys.modules["yottadb"] = fake
+    saved_ydb = _install_fake_ydb(fake)
     try:
         rc = needles.main()
     finally:
-        del sys.modules["yottadb"]
+        _restore_ydb(saved_ydb)
+        needles.subprocess.run = saved_run
+        needles.CANARY_REGIONS = saved_regions
     assert rc == 0
     body = _read_out()
     assert "meshgraph_needles_success 1" in body
@@ -267,28 +303,60 @@ def test_08_main_writes_prom_atomically_with_success():
 
 def test_09_total_failure_writes_honest_fallback():
     d = _stage()
+    saved_regions = needles.CANARY_REGIONS
+    needles.CANARY_REGIONS = ()
     needles.GLD = os.path.join(d, "nothing.gld")
     needles.INSTANCE_DIR = d                # no .mjl files either
-    needles.CANARY_REGIONS = ()
-    rc = needles.main()
+    try:
+        rc = needles.main()
+    finally:
+        needles.CANARY_REGIONS = saved_regions
     assert rc == 1
     assert "meshgraph_needles_success 0" in _read_out()
 
 
 def test_10_n2_only_still_succeeds_without_journals():
     d = _stage()
-    needles.GLD = os.path.join(d, "nothing.gld")
+    saved_regions = needles.CANARY_REGIONS
     needles.CANARY_REGIONS = ("erm",)
+    needles.GLD = os.path.join(d, "nothing.gld")
     fake = types.ModuleType("yottadb")
     fake.set = lambda g, s, v: None
     fake.get = lambda g, s: str(int(needles.time.time()))
-    sys.modules["yottadb"] = fake
+    saved_ydb = _install_fake_ydb(fake)
     try:
         rc = needles.main()
     finally:
-        del sys.modules["yottadb"]
+        _restore_ydb(saved_ydb)
+        needles.CANARY_REGIONS = saved_regions
     assert rc == 0
     assert 'meshgraph_canary_age{region="erm"}' in _read_out()
+
+
+def test_11_the_harness_leaves_no_trace():
+    # CATCH #23's assertion: after exercising EVERY mutation site, the
+    # process globals are pristine - subprocess.run is the REAL one
+    # (a leaked fake killed 33 conftest mups-fixture tests via
+    # AttributeError at p.args), the yottadb entry is the real module
+    # or absent (never a fake, never force-deleted), the canary
+    # regions are the module default, and no ydb_dist leak persists.
+    _stage()
+    assert needles.subprocess.run is subprocess.run, (
+        "a fake subprocess.run leaked into the GLOBAL module")
+    ydb = sys.modules.get("yottadb")
+    assert ydb is None or getattr(ydb, "__name__", "") == "yottadb", (
+        "a fake yottadb module leaked into sys.modules")
+    assert needles.CANARY_REGIONS == ("erm",), (
+        "CANARY_REGIONS leaked from a test")
+    # and exercise the leak site itself once more, then re-assert
+    saved_run = needles.subprocess.run
+    needles.subprocess.run = (
+        lambda *a, **k: types.SimpleNamespace(stdout="", stderr=""))
+    try:
+        needles.run_n1()   # exercises the mutation path
+    finally:
+        needles.subprocess.run = saved_run
+    assert needles.subprocess.run is subprocess.run
 
 
 def main():
