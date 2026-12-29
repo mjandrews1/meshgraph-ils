@@ -129,35 +129,54 @@ def _fake_about():
 
 
 # CATCH #24 (Dec 29 2026, the full-suite audit): these installs were
-# ONCE at module level - seven route functions rebound to fakes at
-# COLLECTION time, never restored, so every serve consumer collected
-# in the same run served fake shapes (25 opac_service tests failed in
-# full company while passing alone; the 1.17s repro was full
-# collection + -k two tests). The hermetic doctrine (catches #21-#24):
-# a test harness owns the restoration of everything it mutates.
-_REAL_ROUTES = {}
+# ONCE at module level unconditionally - seven route functions
+# rebound to fakes at COLLECTION time, never restored, so every serve
+# consumer collected in the same pytest run served fake shapes (25
+# opac_service tests failed in full company while passing alone; the
+# 1.17s repro was full collection + -k two tests). CATCH #25 (the
+# first cure attempt): this file is DUAL-RUNNER (pytest on the guest,
+# plain python3 in rehearsal) and never imported pytest - the
+# autouse-fixture cure must be conditional. The hermetic doctrine
+# (catches #21-#25): under pytest, install per-test and restore; in
+# the lone rehearsal process (no strangers to poison) the module-
+# level install stays, exactly the old behavior, safe there.
+try:
+    import pytest
+except ImportError:           # the plain-python rehearsal runner
+    pytest = None
 
+if pytest is not None:
+    _REAL_ROUTES = {}
 
-@pytest.fixture(autouse=True)
-def _measured_shape_fakes():
-    """Serve the measured-shape fakes to THIS file's tests only, and
-    give the real route functions back afterwards - the same save/
-    restore contract test_needles.py enforces for its module fakes."""
-    names = ("browse", "tree", "facet", "citation",
-             "abstract", "serial", "about")
-    for n in names:
-        if n not in _REAL_ROUTES:
-            _REAL_ROUTES[n] = getattr(_S, n)
-    for n, fake in (("browse", _fake_browse), ("tree", _fake_tree),
-                    ("facet", _fake_facet),
-                    ("citation", _fake_citation),
-                    ("abstract", _fake_abstract),
-                    ("serial", _fake_serial),
-                    ("about", _fake_about)):
-        setattr(_S, n, fake)
-    yield
-    for n in names:
-        setattr(_S, n, _REAL_ROUTES[n])
+    @pytest.fixture(autouse=True)
+    def _measured_shape_fakes():
+        """Serve the measured-shape fakes to THIS file's tests only,
+        and give the real route functions back afterwards - the same
+        save/restore contract test_needles.py enforces (catch #23)."""
+        names = ("browse", "tree", "facet", "citation",
+                 "abstract", "serial", "about")
+        for n in names:
+            if n not in _REAL_ROUTES:
+                _REAL_ROUTES[n] = getattr(_S, n)
+        for n, fake in (("browse", _fake_browse),
+                        ("tree", _fake_tree),
+                        ("facet", _fake_facet),
+                        ("citation", _fake_citation),
+                        ("abstract", _fake_abstract),
+                        ("serial", _fake_serial),
+                        ("about", _fake_about)):
+            setattr(_S, n, fake)
+        yield
+        for n in names:
+            setattr(_S, n, _REAL_ROUTES[n])
+else:
+    _S.browse = _fake_browse
+    _S.tree = _fake_tree
+    _S.facet = _fake_facet
+    _S.citation = _fake_citation
+    _S.abstract = _fake_abstract
+    _S.serial = _fake_serial
+    _S.about = _fake_about
 
 
 def _page(path_qs):
