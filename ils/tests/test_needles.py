@@ -126,7 +126,7 @@ def test_04_n1_emits_per_region_metrics():
     def fake_run(cmd, **kw):
         j = cmd[-1]
         out = MJL_CRASHED if "erm" in j else MJL_CLEAN
-        return types.SimpleNamespace(stdout=out)
+        return types.SimpleNamespace(stdout=out, stderr="")
     real_run = needles.subprocess.run
     needles.subprocess.run = fake_run
     needles.os.environ["ydb_dist"] = "/opt/yottadb"
@@ -139,12 +139,34 @@ def test_04_n1_emits_per_region_metrics():
     assert ('meshgraph_jnl_crash{region="DEFAULT"} 0' in lines)
 
 
+def test_04b_n1_reads_stderr_carried_output():
+    # CATCH #20 (the first live sweep): YDB prints much of the SHOW
+    # output to STDERR; a stdout-only parse reads every region as
+    # unknown. The combined-channel parse must find the census lines
+    # wherever the engine puts them.
+    _stage()
+    needles.CANARY_REGIONS = ()
+
+    def fake_run(cmd, **kw):
+        return types.SimpleNamespace(stdout="", stderr=MJL_CLEAN)
+    real_run = needles.subprocess.run
+    needles.subprocess.run = fake_run
+    try:
+        lines, ok = needles.run_n1()
+    finally:
+        needles.subprocess.run = real_run
+    assert ok
+    assert ('meshgraph_jnl_crash{region="erm"} 0' in lines), (
+        "stderr-carried output must parse, not read unknown")
+
+
 def test_05_n1_unknown_shape_is_honest():
     _stage()
     needles.CANARY_REGIONS = ()
 
     def fake_run(cmd, **kw):
-        return types.SimpleNamespace(stdout="novel mupip header v99")
+        return types.SimpleNamespace(stdout="novel mupip header v99",
+                                     stderr="")
     real_run = needles.subprocess.run
     needles.subprocess.run = fake_run
     try:
@@ -197,7 +219,7 @@ def test_08_main_writes_prom_atomically_with_success():
     needles.CANARY_REGIONS = ("erm",)
 
     def fake_run(cmd, **kw):
-        return types.SimpleNamespace(stdout=MJL_CLEAN)
+        return types.SimpleNamespace(stdout=MJL_CLEAN, stderr="")
     fake = types.ModuleType("yottadb")
     fake.set = lambda g, s, v: None
     fake.get = lambda g, s: str(int(needles.time.time()))

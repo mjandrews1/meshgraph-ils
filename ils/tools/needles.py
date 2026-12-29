@@ -145,7 +145,13 @@ def run_n1():
             r = subprocess.run(
                 [ydb, "journal", "-show", "-forward", journal],
                 capture_output=True, text=True, timeout=60)
-            crash, interrupted = parse_crash(r.stdout or "")
+            # CATCH #20 (the first live sweep, Dec 29): YDB prints
+            # much of the SHOW output to STDERR; the pre-arm paste
+            # merged channels with 2>&1 and the payload parsed stdout
+            # only - every region read state="unknown" (the honest
+            # label that refused to fake a clean). Parse BOTH.
+            crash, interrupted = parse_crash(
+                (r.stdout or "") + "\n" + (r.stderr or ""))
             if crash is None and interrupted is None:
                 # Unknown output shape: parse surprise is HONEST and
                 # labeled, never a silent 0 (measure, don't assume)
