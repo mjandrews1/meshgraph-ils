@@ -160,6 +160,33 @@ def test_04b_n1_reads_stderr_carried_output():
         "stderr-carried output must parse, not read unknown")
 
 
+def test_04c_flags_emitted_as_separate_series():
+    # THE SEMANTICS REVISION (catch #21, sitting 2): the flags are
+    # SEPARATE series, never OR-ed - the OR was the false-RED source.
+    # An interrupted recovery marks jnl_recover_interrupted; a crash
+    # flag marks jnl_crash; each stays its own measurement.
+    _stage()
+    needles.CANARY_REGIONS = ()
+
+    def fake_run(cmd, **kw):
+        j = cmd[-1]
+        out = MJL_INTERRUPTED if "erm" in j else MJL_CRASHED
+        return types.SimpleNamespace(stdout=out, stderr="")
+    real_run = needles.subprocess.run
+    needles.subprocess.run = fake_run
+    try:
+        lines, ok = needles.run_n1()
+    finally:
+        needles.subprocess.run = real_run
+    assert ok
+    assert ('meshgraph_jnl_crash{region="erm"} 0' in lines)
+    assert ('meshgraph_jnl_recover_interrupted{region="erm"} 1'
+            in lines)
+    assert ('meshgraph_jnl_crash{region="DEFAULT"} 1' in lines)
+    assert ('meshgraph_jnl_recover_interrupted{region="DEFAULT"} 0'
+            in lines)
+
+
 def test_05_n1_unknown_shape_is_honest():
     _stage()
     needles.CANARY_REGIONS = ()
@@ -233,6 +260,7 @@ def test_08_main_writes_prom_atomically_with_success():
     body = _read_out()
     assert "meshgraph_needles_success 1" in body
     assert 'meshgraph_jnl_crash{region="erm"} 0' in body
+    assert 'meshgraph_jnl_recover_interrupted{region="erm"} 0' in body
     assert "meshgraph_needles_ts " in body
     assert not os.path.exists(needles.OUT + ".tmp")
 

@@ -161,9 +161,19 @@ def run_n1():
                 lines.append('meshgraph_jnl_crash{region="%s",'
                              'state="unknown"} 0' % region)
                 continue
-            val = 1 if (crash == 1 or interrupted == 1) else 0
+            # THE SEMANTICS REVISION (catch #21, sitting 2): the crash
+            # flag is INFORMATIONAL. Measured live Dec 29: it cannot
+            # distinguish a journal held open by a live writer (the
+            # sync daemon's attached regions read TRUE from open
+            # state; the mtime test + control proved it) from one
+            # orphaned by a crash. The alarm-able markers are
+            # recover_interrupted (a true recovery state) and the
+            # canary (the writer-blocked test). SEPARATE series,
+            # never OR-ed - the OR was the false-RED source.
             lines.append('meshgraph_jnl_crash{region="%s"} %d'
-                          % (region, val))
+                         % (region, crash or 0))
+            lines.append('meshgraph_jnl_recover_interrupted'
+                         '{region="%s"} %d' % (region, interrupted or 0))
         except (OSError, subprocess.TimeoutExpired):
             lines.append('meshgraph_jnl_crash{region="%s",'
                          'state="unreadable"} 0' % region)
@@ -207,9 +217,20 @@ def main():
         " ran to completion.\n"
         "# TYPE meshgraph_needles_success gauge\n"
         "meshgraph_needles_success %d\n"
-        "# HELP meshgraph_jnl_crash 1 when the region journal shows"
-        " crash/interrupted state (mupip journal -show, read-only).\n"
+        "# HELP meshgraph_jnl_crash Informational: the journal header's"
+        " not-cleanly-closed flag.\n"
+        "# TRUE = held open by a live writer OR orphaned by a crash - the"
+        " flag alone cannot distinguish\n"
+        "# (measured live Dec 29 2026: the sync daemon's attached regions"
+        " read TRUE from open state).\n"
+        "# Pair with recover_interrupted and the canary for danger; never"
+        " alarm on this alone.\n"
         "# TYPE meshgraph_jnl_crash gauge\n"
+        "# HELP meshgraph_jnl_recover_interrupted 1 when the region"
+        " journal shows an interrupted-recovery state\n"
+        "# (mupip journal -show, read-only); a TRUE recovery marker -"
+        " this one alarms (the digest RED rule).\n"
+        "# TYPE meshgraph_jnl_recover_interrupted gauge\n"
         "# HELP meshgraph_canary_age Seconds since the last successful"
         " canary write; -1 = write failed (the writer-blocking class).\n"
         "# TYPE meshgraph_canary_age gauge\n"
