@@ -62,7 +62,7 @@ two original sources; overlap on those two is accepted honest noise.
 Runs under the ils-refresh.sh wrapper as source "coverage" (the EXIT
 trap writes meshgraph_refresh_success{source="coverage"} and
 last_success, so RefreshFailed covers a nonzero exit with ZERO new
-alert plumbing). Exit 0 clean, 1 any MISSING/STALE/UNKNOWN.
+alert plumbing). Exit 0 whenever the census ran (alarms are data, the WARN block); nonzero only when the census itself could not run. (Timer-era ruling Dec 30 2026; was: exit 1 on any alarm.)
 
 Walk idiom: caret-form varnames, yottadb.subscript_next with the
 YDBNodeEnd advance (the 13a live-pinned probe idiom), byte subscripts
@@ -282,7 +282,7 @@ def cmd_check(ydb, out, now=None):
         out("  WARN: %d coverage alarms:" % len(alarms))
         for a in alarms:
             out("    %s" % a)
-        return 1
+        return 0  # TIMER-ERA RULING (Dec 30 2026): alarms are the census payload - data, not failure; the exit code feeds systemd supervision now (exit 1 would loop Restart=on-failure forever). Nonzero = the census itself could not run.
     out("coverage ledger clean")
     return 0
 
