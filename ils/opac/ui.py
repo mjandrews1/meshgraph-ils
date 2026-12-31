@@ -33,7 +33,6 @@ except ImportError:  # direct-module launch (the service form)
 
 _STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                            "static")
-_VERSION = "cycle-1 slices-1-3"
 
 
 def _esc(v):
@@ -94,10 +93,10 @@ def _page(title, body, active=""):
             "<footer>MeshGraph ILS &middot; a MeSH-grounded knowledge graph "
             "serving PubMed, CatLine/SerLine MARC records, preprints, "
             "trials, chemicals and drug products &middot; "
-            "OPAC %s &middot; the <a href=\"/opac/about\">machine face</a> "
+            "the <a href=\"/opac/about\">machine face</a> "
             "is this server's JSON API</footer>\n"
             "</body>\n</html>\n"
-            % (_esc(title), htmx, nav, body, _VERSION))
+            % (_esc(title), htmx, nav, body))
 
 
 def _card(work):
