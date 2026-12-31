@@ -72,6 +72,32 @@ ul.entries li, ul.trees li { margin: 0.25rem 0; }
 .work h3 { font-size: 1rem; margin: 0 0 0.1rem; font-weight: 600; }
 .work .meta { margin: 0; }
 
+/* the search hit list (Mark's spec, Dec 31): numbered 1..N across the
+   whole retrieved set; each entry carries work_id, title, status,
+   year, first_author */
+ol.hitlist { list-style: none; padding: 0; margin: 0; }
+ol.hitlist li.entry {
+  border-bottom: 1px solid var(--rule);
+  padding: 0.55rem 0;
+  margin: 0;
+}
+ol.hitlist .rank {
+  display: inline-block;
+  min-width: 2.2rem;
+  color: var(--rule);
+  font-variant-numeric: tabular-nums;
+}
+ol.hitlist .wid {
+  display: inline-block;
+  min-width: 6.5rem;
+  margin-right: 0.4rem;
+  color: var(--rule);
+  font-variant-numeric: tabular-nums;
+}
+ol.hitlist a.title { font-weight: 600; }
+ol.hitlist .meta { display: block; margin: 0.1rem 0 0 8.7rem; }
+
+
 .badge {
   display: inline-block;
   margin-left: 0.6rem;

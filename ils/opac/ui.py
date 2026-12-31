@@ -482,14 +482,34 @@ def search_page(q, fields, limit, offset):
         return _err_page(sstat, "search unavailable (the companion is"
                          " down or not yet poured)")
     works = obj.get("results", [])
-    if works:
-        cards = "".join(_card(w) for w in works)
-    else:
-        cards = ('<p>No works match "<strong>%s</strong>" '
-                 "(an honest empty).</p>\n" % _esc(q))
     total = obj.get("total", 0)
     off = obj.get("offset", 0)
     lim = obj.get("limit", 20)
+
+    if works:
+        # The hit list (Mark's spec, Dec 31): entries numbered 1..N
+        # ACROSS THE WHOLE RETRIEVED SET (N = total; the window's
+        # numbering continues with the offset), each entry carrying
+        # work_id, title, status, year, first_author - every value
+        # the route returns, nothing added, nothing dropped.
+        entries = "".join(
+            '<li class="entry">'
+            '<span class="rank">%d</span> '
+            '<span class="wid">%s</span> '
+            '<a class="title" href="/ui/citation/%s">%s</a> '
+            '<span class="meta">%s / %s '
+            '<span class="badge">%s</span></span>'
+            "</li>\n"
+            % (off + i, _esc(w.get("work_id", "")),
+               _esc(w.get("work_id", "")), _esc(w.get("title", "")),
+               _esc(w.get("first_author", "")),
+               _esc(w.get("year", "")),
+               _esc(w.get("status", "")))
+            for i, w in enumerate(works, 1))
+        cards = ('<ol class="hitlist">\n%s</ol>\n' % entries)
+    else:
+        cards = ('<p>No works match "<strong>%s</strong>" '
+                 "(an honest empty).</p>\n" % _esc(q))
 
     def _url(**over):
         p = {"q": q, "fields": fields, "limit": str(lim),
