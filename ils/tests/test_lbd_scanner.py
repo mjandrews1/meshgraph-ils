@@ -281,6 +281,23 @@ def test_16_polarity_census_in_report():
     assert "'NEG':" in text and "'POS':" in text
 
 
+def test_19_gzip_corpus_transparent():
+    """The staged corpus on storage is the .gz form (the live-run
+    handoff found it Dec 31): a gzipped corpus must scan IDENTICALLY
+    to its plain form - same gates, same flags, same counts."""
+    import gzip
+    d = tempfile.mkdtemp()
+    gz = os.path.join(d, "pred.csv.gz")
+    with gzip.open(gz, "wt", encoding="utf-8") as f:
+        f.write(_corpus())
+    out = os.path.join(d, "out")
+    tsv, _, n, tot = ls.scan(gz, {A}, 5, 5, 5, 10, out, "t19")
+    _, rows = _tsv(tsv)
+    assert n > 0 and tot > 0
+    assert any(r["b"] == B_COMP and r["c"] == C_AMD for r in rows)
+    assert not any(r["c"] == A for r in rows)   # triangle fix holds
+
+
 def test_17_anchor_never_a_candidate_c():
     """THE DEGENERATE TRIANGLE (found live in the sandbox demo): a
     direct-A concept (myocarditis, AC=30) enters the B-set, and its

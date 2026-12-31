@@ -108,8 +108,22 @@ def _polarity(pred):
 
 
 def open_corpus(path):
-    """Header-mapped csv reader; the gate. Returns (reader, cols)."""
-    fh = open(path, encoding="utf-8", errors="replace", newline="")
+    """Header-mapped csv reader; the gate. Returns (reader, cols).
+
+    GZIP-TRANSPARENT (found at the live-run handoff, Dec 31 2026):
+    the staged SemMedDB download on storage is the .gz form
+    (semmedVER43_R_PREDICATION.csv.gz) - a .gz suffix opens through
+    gzip.open with the SAME csv machinery, never a manual gunzip of a
+    10GB-class file. The runtime note doubles for gz (decompression
+    is cpu-included, still hours-class).
+    """
+    if path.endswith(".gz"):
+        import gzip
+        fh = gzip.open(path, "rt", encoding="utf-8",
+                      errors="replace", newline="")
+    else:
+        fh = open(path, encoding="utf-8", errors="replace",
+                  newline="")
     reader = csv.reader(fh)
     try:
         header = next(reader)
