@@ -511,13 +511,6 @@ def search_page(q, fields, limit, offset):
                   "graph of related works</span></p>\n"
                   % urlencode({"q": q, "fields": fields,
                                "limit": str(lim), "offset": str(off)}))
-    toggles = "".join(
-        '<a href="/ui/search?%s"%s>%s</a>\n'
-        % (urlencode({"q": q, "fields": f}),
-           ' class="active"' if f == fields else "", label)
-        for f, label in (("title", "titles"),
-                         ("title,abstract", "titles+abstracts"),
-                         ("all", "all fields")))
     body = (
         '<p class="crumb"><a href="/">Home</a> / search</p>\n'
         "<h1>Search</h1>\n"
@@ -525,13 +518,12 @@ def search_page(q, fields, limit, offset):
         '<label for="q">Search</label>\n'
         '<input type="search" id="q" name="q" value="%s">\n'
         '<button type="submit">Search</button>\n</form>\n'
-        '<nav class="controls" aria-label="search fields">%s</nav>\n'
         '<section id="results" aria-live="polite">\n'
         '<p class="count">%d works in the display window '
         "&middot; field: %s</p>\n"
         "%s\n</section>\n%s\n%s\n"
         '<p class="more"><a href="/opac/search?%s">JSON</a></p>\n'
-        % (_esc(q), toggles, len(works), _esc(fields),
+        % (_esc(q), len(works), _esc(fields),
            cards, page_links, graph_link,
            urlencode({"q": q, "fields": fields,
                       "limit": str(lim), "offset": str(off)})))
