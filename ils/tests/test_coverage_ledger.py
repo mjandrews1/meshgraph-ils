@@ -2,8 +2,13 @@
 (issue 3): schedule reconciliation verdicts (OK / PENDING /
 NOT-LOADED / MISSING / UNKNOWN), the pubmed per-term runs-leaf walk
 (and the flapping ^load("pubmed","term") leaf NEVER read), the
-implicit-intermediate subscript_next semantics of the fake, and the
-exit contract (0 clean, 1 any alarm). Self-contained FakeYDB."""
+implicit-intermediate subscript_next semantics of the fake, and
+the exit contract (TIMER-ERA RULING Dec 30 2026, aligned with the
+tool's own header: exit 0 whenever the census RAN - alarms are the
+WARN data block, never a nonzero exit, because exit 1 would loop
+Restart=on-failure forever under systemd supervision; nonzero is
+reserved for the census-itself-cannot-run class).
+Self-contained FakeYDB."""
 import argparse
 import os
 import sys
@@ -120,7 +125,10 @@ def test_unknown_family_alarms():
     add_family(ydb, "rxnorm")
     ydb.set("^load", ("preprints", "asof"), "1796900000")
     ec, text = run(ydb)
-    assert ec == 1
+    # TIMER-ERA CONTRACT (Dec 30 2026 ruling): the census RAN, so the
+    # exit is 0 and the alarm is the WARN data block it printed.
+    assert ec == 0, text
+    assert "WARN:" in text and "coverage alarms" in text
     assert "UNKNOWN" in text
     assert "preprints" in text
     assert "loaded family with no schedule entry" in text
@@ -138,7 +146,10 @@ def test_unknown_pubmed_term_alarms():
     add_family(ydb, "mesh")
     add_family(ydb, "rxnorm")
     ec, text = run(ydb)
-    assert ec == 1
+    # TIMER-ERA CONTRACT (Dec 30 2026 ruling): the census RAN, so the
+    # exit is 0 and the alarm is the WARN data block it printed.
+    assert ec == 0, text
+    assert "WARN:" in text and "coverage alarms" in text
     assert "gastroparesis" in text
     assert "loaded term with no schedule entry" in text
 
@@ -151,7 +162,10 @@ def test_scheduled_family_missing_alarms():
     add_family(ydb, "mesh")
     add_family(ydb, "rxnorm")
     ec, text = run(ydb)
-    assert ec == 1
+    # TIMER-ERA CONTRACT (Dec 30 2026 ruling): the census RAN, so the
+    # exit is 0 and the alarm is the WARN data block it printed.
+    assert ec == 0, text
+    assert "WARN:" in text and "coverage alarms" in text
     assert "ctis" in text and "MISSING" in text
     assert "marc" in text and "MISSING" in text
 
@@ -166,7 +180,10 @@ def test_scheduled_pubmed_term_missing_alarms():
     add_family(ydb, "mesh")
     add_family(ydb, "rxnorm")
     ec, text = run(ydb)
-    assert ec == 1
+    # TIMER-ERA CONTRACT (Dec 30 2026 ruling): the census RAN, so the
+    # exit is 0 and the alarm is the WARN data block it printed.
+    assert ec == 0, text
+    assert "WARN:" in text and "coverage alarms" in text
     assert "MISSING" in text
     assert "term=%r" % TERM_SUPP in text
 
@@ -228,7 +245,10 @@ def test_stale_evidence_alarms():
     # one week + 100s past the evidence: everything reads STALE
     now = GREEN_NOW + 7 * 86400 + 100
     ec, text = run(ydb, now=now)
-    assert ec == 1
+    # TIMER-ERA CONTRACT (Dec 30 2026 ruling): the census RAN, so the
+    # exit is 0 and the alarm is the WARN data block it printed.
+    assert ec == 0, text
+    assert "WARN:" in text and "coverage alarms" in text
     assert text.count("STALE") >= 3
     assert "last run 7.0d ago" in text
     # marc's 35-day budget absorbs the same week: NOT stale

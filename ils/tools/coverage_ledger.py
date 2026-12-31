@@ -266,7 +266,11 @@ def build_ledger(ydb, now=None):
 
 
 def cmd_check(ydb, out, now=None):
-    """Print the ledger; returns 0 clean, 1 any alarm."""
+    """Print the ledger; returns 0 whenever the census ran (the
+    timer-era ruling Dec 30 2026: alarms are the WARN data block,
+    never a nonzero exit - exit 1 would loop Restart=on-failure
+    forever; nonzero is reserved for the census-itself-cannot-run
+    class)."""
     rows, alarms = build_ledger(ydb, now=now)
     counts = {}
     for _f, _t, _s, verdict, _d in rows:
