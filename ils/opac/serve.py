@@ -790,9 +790,12 @@ FTS_FIELDS = {
     "all": ("title", "title_alt", "title_uniform", "title_series",
             "abstract"),
 }
-# bm25 per-column weights (the route's standing relevance contract):
-# the primary title leads; the unfilled columns are zeroed until
-# their pours exist. Column order = the companion schema's.
+# bm25 per-column weights (the relevance TIEBREAK since the Dec 31
+# 2026 PI ruling: the hit list orders YEAR DESC, newest first, with
+# bm25 ranking within the same year; unknown-year rows ('') sort
+# last by the string DESC). The primary title still leads the
+# tiebreak; the unfilled columns are zeroed until their pours exist.
+# Column order = the companion schema's.
 FTS_WEIGHTS = (10.0, 0.0, 0.0, 0.0, 0.0)
 SEARCH_Q_CAP = 256
 SEARCH_LIMIT_DEFAULT = 20
@@ -1084,7 +1087,8 @@ def search(q, fields="title,abstract", limit="", offset=""):
                 "SELECT work_id, title, status, year, first_author,"
                 " snippet(works, 0, '', '', ' ... ', 14) FROM works"
                 " WHERE works MATCH ?"
-                " ORDER BY bm25(works, %s) LIMIT ? OFFSET ?"
+                " ORDER BY year DESC, bm25(works, %s)"
+                " LIMIT ? OFFSET ?"
                 % ", ".join(str(w) for w in FTS_WEIGHTS),
                 (match, lim, off)).fetchall()
         except sqlite3.OperationalError as exc:

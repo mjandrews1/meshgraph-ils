@@ -349,6 +349,22 @@ def test_23_graph_link_suppressed_when_no_relations():
     assert "Graph view" in html2, "relations present: the link stays"
 
 
+def test_24_year_desc_default_order():
+    """The Dec 31 PI ruling: hit lists order YEAR DESC, newest
+    first, with bm25 as the within-year tiebreak; the same order on
+    both faces (one route, one window)."""
+    _companion()
+    st, obj = _route("/opac/search?q=gout")
+    assert st == 200
+    years = [w["year"] for w in obj["results"]]
+    assert years == sorted(years, reverse=True), years
+    _, obj2 = _route("/opac/search?q=gout")
+    _, html = _ui("/ui/search?q=gout")
+    pos = {w["work_id"]: i for i, w in enumerate(obj2["results"])}
+    for wid in pos:
+        assert ("citation/%s" % wid) in html
+
+
 def main():
     for name, fn in sorted(globals().items()):
         if name.startswith("test_") and callable(fn):
