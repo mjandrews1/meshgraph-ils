@@ -272,6 +272,18 @@ def test_17_ui_and_json_faces_agree():
             "every JSON result is visible on the page")
 
 
+def test_21_empty_result_suppresses_graph_and_json():
+    """Mark's spec (Dec 31): an honest-empty result page offers
+    NOTHING to see - the Graph view and JSON links are suppressed;
+    a populated page still carries both."""
+    _companion()
+    _, html = _ui("/ui/search?q=zzzznothing")
+    assert "Graph view" not in html, "no window to draw"
+    assert "/opac/search?" not in html, "no data face to offer"
+    _, html2 = _ui("/ui/search?q=gout")
+    assert "Graph view" in html2 and "JSON" in html2
+
+
 def main():
     for name, fn in sorted(globals().items()):
         if name.startswith("test_") and callable(fn):

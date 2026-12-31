@@ -540,7 +540,16 @@ def search_page(q, fields, limit, offset):
                   '<span class="count">the same window, drawn as a '
                   "graph of related works</span></p>\n"
                   % urlencode({"q": q, "fields": fields,
-                               "limit": str(lim), "offset": str(off)}))
+                               "limit": str(lim),
+                               "offset": str(off)})) if works else ""
+    # no results = no window to draw and no data face to offer
+    # (Mark's spec: the graph and JSON links are suppressed on an
+    # honest-empty result - there is nothing to see either way)
+    json_link = ('<p class="more"><a href="/opac/search?%s">JSON</a>'
+                 "</p>\n"
+                 % urlencode({"q": q, "fields": fields,
+                              "limit": str(lim),
+                              "offset": str(off)})) if works else ""
     body = (
         '<p class="crumb"><a href="/">Home</a> / search</p>\n'
         "<h1>Search</h1>\n"
@@ -551,12 +560,9 @@ def search_page(q, fields, limit, offset):
         '<section id="results" aria-live="polite">\n'
         '<p class="count">%d works in the display window '
         "&middot; field: %s</p>\n"
-        "%s\n</section>\n%s\n%s\n"
-        '<p class="more"><a href="/opac/search?%s">JSON</a></p>\n'
+        "%s\n</section>\n%s\n%s\n%s\n"
         % (_esc(q), len(works), _esc(fields),
-           cards, page_links, graph_link,
-           urlencode({"q": q, "fields": fields,
-                      "limit": str(lim), "offset": str(off)})))
+           cards, page_links, graph_link, json_link))
     return 200, _page("Search", body)
 
 
@@ -702,12 +708,13 @@ def graph_page(q, fields, limit, offset):
         '<label for="gq">Search</label>\n'
         '<input type="search" id="gq" name="q" value="%s">\n'
         '<button type="submit">Draw</button>\n</form>\n'
-        "%s\n"
-        '<p class="more"><a href="/opac/graph?%s">JSON</a></p>\n'
+        "%s\n%s\n"
         % (_esc(urlencode({"q": q})), _esc(q), drawing,
-           _esc(urlencode({"q": q, "fields": fields,
-                           "limit": str(limit or ""),
-                           "offset": str(offset or "")}))))
+           ('<p class="more"><a href="/opac/graph?%s">JSON</a></p>\n'
+            % _esc(urlencode({"q": q, "fields": fields,
+                              "limit": str(limit or ""),
+                              "offset": str(offset or "")})))
+           if nodes else ""))
     return 200, _page("Result graph", body)
 
 
