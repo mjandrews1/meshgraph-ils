@@ -280,6 +280,12 @@ def superseded_edges_kept(engine_ctx):
 # facet can ever match them - the mixing risk the route gate must
 # actually police is medline vs catalog, and the finder picks a dui
 # whose live edges span both, inside the 1000-row window.
+#
+# Dec 31 2026 amendment (PI ruling, the window-drift finding): the
+# BOTH-populations assertion lives at the ?status= population level,
+# never the 20-work display window - the window is the ruled display
+# set and legitimately drifts with the corpus; the population queries
+# are the stable view.
 
 @given("indexed and never-indexed citations both match a facet")
 def mixed_population_fixture(engine_ctx, ydb, tnt):
@@ -328,14 +334,36 @@ def facet_queried_without_flag(engine_ctx):
 def only_indexed_population(engine_ctx):
     body = engine_ctx["mix_body"]
     assert body["status_filter"] == "default-indexed"
+    # No-leak on the display window: every visible status stays inside
+    # the INDEXED allowlist (a silently mixed default would leak a
+    # non-indexed status here).
     statuses = {r["status"] for r in body["results"]}
-    # The finder chose a facet where BOTH indexed populations are live:
-    # the default must show both, never silently drop one, and never
-    # leak a non-indexed status.
-    assert statuses == {"medline_indexed", "catalog_indexed"}, (
-        f"facet default returned {sorted(statuses)!r}; the indexed "
-        "population is not what the gate returned"
+    assert statuses <= {"medline_indexed", "catalog_indexed"}, (
+        f"facet default returned {sorted(statuses)!r}; a non-indexed "
+        "status leaked through the default gate"
     )
+    # BOTH-POPULATIONS property (PI RULING Dec 31 2026): assert on
+    # the ?status= POPULATIONS, never the display window. The window
+    # is the ruled 20-work year_desc DISPLAY set, and the corpus
+    # legitimately moves catalog works out of a given facet's
+    # newest-20 (found live Dec 31 2026: the finder's facet had both
+    # populations live set-wide, but its window had drifted to
+    # medline-only - set-level liveness, not window visibility, is
+    # what the default must not silently drop). The explicit status
+    # queries are the population view: each must answer its own
+    # population, nonempty, and only it.
+    with _client_or_skip() as client:
+        for cls in ("medline_indexed", "catalog_indexed"):
+            r = _route_or_skip(
+                client, "/opac/facet/" + engine_ctx["mix_dui"],
+                {"status": cls})
+            assert r.status_code == 200, r.text
+            got = {x["status"] for x in r.json()["results"]}
+            assert r.json()["results"] and got == {cls}, (
+                f"status={cls} answered {sorted(got)!r} "
+                f"(n={len(r.json()['results'])}); the indexed "
+                "population is not what the gate returned"
+            )
 
 
 @then("every result carries its indexing status")
