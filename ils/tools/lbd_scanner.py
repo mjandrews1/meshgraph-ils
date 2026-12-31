@@ -18,87 +18,118 @@ refinement: the measured popularity floor (generic B's at 27-31k
 evidence rows vs Family suidae wB=11377) floods an unweighted scan;
 spec = AB / B_total demotes generic connectors by construction.
 
+TWO CORPUS FORMS, ONE ROW STREAM (found live at the Dec 31 handoff:
+the staged VER43 corpus is the MYSQL DUMP form
+semmedVER43_2024_R_PREDICATION.sql.gz, NOT a predications CSV):
+
+  *.sql / *.sql.gz  the zcat-streamed TUPLE-regex parse - the
+                    PROVEN census idiom (semmed_census.py, which
+                    counted the 130,480,195-tuple corpus EXACT on
+                    Dec 5): chunk-buffered latin-1 decode, the
+                    15-field PREDICATION tuple regex, unq() for
+                    '' and \' escapes, NULLs. NEVER a blind SQL
+                    parser: this is the census's parsing path,
+                    reused, not reinvented. Shape gate: the stream
+                    must open with the PREDICATION CREATE TABLE -
+                    anything else aborts LOUD.
+  anything else     the predications CSV form (header-mapped, the
+                    original gate: required columns by name, a
+                    missing column aborts LOUD - the
+                    trusted-source-gate doctrine, five events and
+                    counting).
+
 THE SEPARATION TEST IS PREDICATION-LEVEL (recorded honestly): a direct
-A-C predication count at or under --max-ac. This is the corpus-native
-version of the PubMed co-mention scan that scoped the 13c probe list
-(MG-complement-AMD 285/1382/9 etc.); it is STRONGER than co-mention
+A-C predication count at or under --max_ac. Stronger than co-mention
 (a predication is a subject-predicate-object assertion, not two words
-in one abstract) and WEAKER than the pilot's full evidence tiers
-(Neg, the trials/RxNorm legs join engine-side read-only later).
+in one abstract), weaker than the pilot's full evidence tiers.
 
 POLARITY: NEG_ predicates (NEG_PROCESS_OF etc., 3,038,972 NEG_ rows
-measured in VER43) ride VERBATIM - pairs are counted pos/neg split,
-and the hazard-class (Query 1) evidence keeps its polarity visible,
-never averaged away.
+measured in VER43) ride VERBATIM - pairs count pos/neg split, the
+hazard-class (Query 1) evidence keeps its polarity visible, never
+averaged away.
 
-SHAPE (three streaming passes over the predications CSV, stdlib only):
+SHAPE (three streaming passes over the row stream, stdlib only):
 
-  pass 1 (A-leg): rows where A is subject or object ->
-        AB counts, predicate/polarity census, and the DIRECT AC
-        counts (A's counterpart concepts) - one dict, bounded by
-        A's literature.
+  pass 1 (A-leg): rows where A is subject or object -> AB counts,
+        polarity census, and the DIRECT AC counts (A's counterpart
+        concepts, the separation evidence) - one dict, bounded by A's
+        literature.
   pass 2 (B-adjacency): rows where either side is a B-set member ->
         B totals (corpus-wide rows per B, the specificity
-        denominator) + (b, c, polarity) rows streamed to a pairs
-        TSV on disk (memory-light at corpus scale: the MG expansion
+        denominator) + (b, c, polarity) rows streamed to a pairs TSV
+        on disk (memory-light at corpus scale: the MG expansion
         measured 62.6M C-side evidence rows / 4.24GB pairs - the
         disk, not RAM, is the working set).
-  pass 3 (aggregate + rank): external sort on the pairs TSV
-        (POSIX sort, present on the guest and storage), then the
-        gate: AB >= min_ab, BC >= min_bc, AC <= max_ac; score =
-        (AB * AB/B_total) * BC - specificity-scaled A-evidence times
-        C-evidence. Top-N by score, deterministic (score desc, then
-        B, C asc).
+  pass 3 (aggregate + rank): external sort on the pairs TSV (POSIX
+        sort), then the gate: AB >= min_ab, BC >= min_bc, AC <=
+        max_ac; score = (AB * AB/B_total) * BC. Degenerate triangles
+        excluded (an anchor is NEVER a candidate C - found live in
+        the sandbox demo: direct-A concepts enter the B-set, and
+        their pairs back to A pass every gate because ac[A] reads 0;
+        b == c self-pairs never flag). Top-N by score, deterministic.
 
 Outputs: a ranked TSV (the machine face; the 13c/13e consumers and
 the /ui/graph renderer read this shape) + a Markdown report (the
-provenance face: corpus path, row counts, thresholds PREREGISTERED -
-the flag gate is declared before the scan, the known-list recovery
+provenance face: corpus path, tuple counts, thresholds PREREGISTERED -
+the flag gate is declared before the scan; the known-list recovery
 instrument stays 13c's honesty gate).
 
-THE TRUSTED-SOURCE GATE (the doctrine, five events and counting):
-the header is read and REQUIRED COLUMNS mapped by name (PMID,
-PREDICATE, SUBJECT_CUI, OBJECT_CUI; names optional); a corpus without
-them aborts LOUD, never guesses positions.
-
-RUNTIME HONESTY: pass 1 and pass 2 each walk the whole corpus (two
-passes); at VER43's 130,480,195 rows the Python csv reader is
-HOURS-CLASS (measured doctrine: record, never guess). The census's
-awk passes are faster; a sort|awk fast path is a recorded TODO if
-the cadence ever matters. --a multiple times scans several anchors
-over the SAME two passes (the B-union is computed per pass).
+RUNTIME HONESTY: the SQL path streams zcat + regex (the census's own
+measured rate: the full corpus in minutes-class per pass; two passes
++ sort = roughly an hour-class run). The CSV path's csv-module rate
+is slower - hours-class; recorded, never guessed.
 
 Env: none. Read-only over staged files; ZERO engine writes (the
 pilot's no-new-database constraint holds).
 
-Run (guest, after the SemMedDB files land at the loader default):
-  ils/tools/lbd_scanner.py --a C0026896 \
-      --corpus /var/lib/ils/data/semmed/semmedVER43_R_PREDICATION.csv \
-      --out /var/lib/ils/reports/lbd_scan_mg_<date>.tsv
-Exit 0 on a completed scan (the scan itself never "fails" on thin
-literature - an A with no predications is an honest-empty report).
+Run (storage, where the VER43 corpus is staged):
+  python3 lbd_scanner.py --a C0026896 \
+      --corpus ~/ils-staging/nlm/semmedVER43_2024_R_PREDICATION.sql.gz \
+      --out-dir ~/ils-staging/nlm/reports --tag mg
+Exit 0 on a completed scan; an A with no predications is an
+honest-empty report, never an error.
 """
 
 import argparse
 import csv
 import os
+import re
 import subprocess
 import sys
 import tempfile
 import time
 
 REQUIRED_COLUMNS = ("PMID", "PREDICATE", "SUBJECT_CUI", "OBJECT_CUI")
-# The published VER43 predications header (the census's own corpus).
-KNOWN_HEADER = (
-    "PMID", "SENT_ID", "PREDICATE", "SUBJECT_CUI", "SUBJECT_NAME",
-    "SUBJECT_SEMTYPE", "GENERATOR_ID", "SUBJECT_NOVELTY",
-    "OBJECT_CUI", "OBJECT_NAME", "OBJECT_SEMTYPE", "OBJECT_NOVELTY",
-)
+
+# --- the SQL-dump parse: the PROVEN census idiom (semmed_census.py),
+# reused verbatim in spirit - the 15-field PREDICATION tuple regex,
+# chunk-buffered latin-1 stream, '' and \' escapes, NULLs. NEVER a
+# blind SQL parser.
+SQ = r"'(?:[^'\\]|\\.|'')*'"
+SQL_TUPLE = re.compile(r"\(" + ",".join(
+    [r"(\d+)", r"(\d+)"] + [r"(NULL|" + SQ + r")"] * 5 + [r"(\d+)"]
+    + [r"(NULL|" + SQ + r")"] * 3 + [r"(\d+)"
+    + r""] + [r"(NULL|" + SQ + r")"] * 2
+    + [r"(NULL|-?\d+(?:\.\d+)?)"]) + r"\)")
+# census column map (0-based, the 15 PREDICATION fields):
+#   0 PREDICATION_ID, 1 SENTENCE_ID, 2 PMID, 3 PREDICATE,
+#   4 SUBJECT_CUI, 5 SUBJECT_NAME, 6 SUBJECT_SEMTYPE,
+#   7 SUBJECT_NOVELTY, 8 OBJECT_CUI, 9 OBJECT_NAME,
+#   10 OBJECT_SEMTYPE, 11 OBJECT_NOVELTY, 12 FACT_VALUE,
+#   13 MOD_SCALE, 14 MOD_VALUE
+SQL_PMID, SQL_PRED, SQL_SCUI, SQL_OCUI = 2, 3, 4, 8
 
 
 class CorpusShapeError(RuntimeError):
-    """The corpus file does not carry the required columns - fail
-    loud, never guess positions (the trusted-source-gate doctrine)."""
+    """The corpus does not carry the expected shape - fail loud,
+    never guess (the trusted-source-gate doctrine)."""
+
+
+def _unq(v):
+    """The census's unquote: NULL -> empty, '' and \' escapes."""
+    if v == "NULL":
+        return ""
+    return v[1:-1].replace("\\'", "'").replace("''", "'")
 
 
 def _polarity(pred):
@@ -107,16 +138,55 @@ def _polarity(pred):
     return "NEG" if pred.startswith("NEG_") else "POS"
 
 
-def open_corpus(path):
-    """Header-mapped csv reader; the gate. Returns (reader, cols).
+def iter_sql(path):
+    """The SQL-dump row stream: (pmid, pred, subj_cui, obj_cui).
 
-    GZIP-TRANSPARENT (found at the live-run handoff, Dec 31 2026):
-    the staged SemMedDB download on storage is the .gz form
-    (semmedVER43_R_PREDICATION.csv.gz) - a .gz suffix opens through
-    gzip.open with the SAME csv machinery, never a manual gunzip of a
-    10GB-class file. The runtime note doubles for gz (decompression
-    is cpu-included, still hours-class).
+    The census's own mechanics: zcat subprocess, 8MB chunks decoded
+    latin-1 (byte-safe), regex over complete tuples, the unmatched
+    tail carried into the next chunk (a tuple split across chunks
+    completes when its remainder arrives). Shape gate first: the
+    stream must open with the PREDICATION CREATE TABLE header.
     """
+    if path.endswith(".gz"):
+        import gzip
+        with gzip.open(path, "rt", encoding="latin-1",
+                       errors="replace") as f:
+            head = f.read(1 << 21)
+    else:
+        with open(path, encoding="latin-1", errors="replace") as f:
+            head = f.read(1 << 21)
+    if "CREATE TABLE `PREDICATION`" not in head:
+        raise CorpusShapeError(
+            "SQL corpus does not open with the PREDICATION CREATE "
+            "TABLE header - wrong file or unexpected dump shape: %s"
+            % path)
+    cmd = ["zcat", path] if path.endswith(".gz") else ["cat", path]
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE,
+                            bufsize=1 << 24)
+    try:
+        buf = ""
+        while True:
+            chunk = proc.stdout.read(1 << 23)
+            if not chunk:
+                break
+            buf += chunk.decode("latin-1")
+            last = 0
+            for m in SQL_TUPLE.finditer(buf):
+                last = m.end()
+                g = m.groups()
+                yield (_unq(g[SQL_PMID]), _unq(g[SQL_PRED]),
+                       _unq(g[SQL_SCUI]), _unq(g[SQL_OCUI]))
+            buf = buf[last:]
+    finally:
+        try:
+            proc.stdout.close()
+        except OSError:
+            pass
+        proc.wait()
+
+
+def open_corpus_csv(path):
+    """The CSV gate: header-mapped csv file. Returns (fh, reader, cols)."""
     if path.endswith(".gz"):
         import gzip
         fh = gzip.open(path, "rt", encoding="utf-8",
@@ -137,62 +207,64 @@ def open_corpus(path):
     if missing:
         fh.close()
         raise CorpusShapeError(
-            "corpus missing required column(s) %r; header was %r"
+            "CSV corpus missing required column(s) %r; header was %r"
             % (missing, header[:12]))
     return fh, reader, cols
 
 
-def a_leg(path, anchors):
-    """Pass 1: A's predications -> (AB counts, AC counts, preds census).
-
-    AB counts: for every row with A on one side, the OTHER side is a
-    B candidate (direction-agnostic, both roles counted - the Swanson
-    B is a shared concept, not a direction). AC counts: the same
-    other side, kept as the DIRECT-connection evidence for the
-    separation gate (pass 3 compares against it). One walk, two
-    records, no double-counting: each row contributes exactly once to
-    each dict it touches.
-    """
-    ab, ac, preds = {}, {}, {}
-    rows = 0
-    fh, reader, cols = open_corpus(path)
-    ci, cp, cs, co = (cols["PMID"], cols["PREDICATE"],
-                      cols["SUBJECT_CUI"], cols["OBJECT_CUI"])
+def iter_csv(path):
+    """The CSV row stream: (pmid, pred, subj_cui, obj_cui)."""
+    fh, reader, cols = open_corpus_csv(path)
+    ci, cp = cols["PMID"], cols["PREDICATE"]
+    cs, co = cols["SUBJECT_CUI"], cols["OBJECT_CUI"]
     try:
         for row in reader:
-            rows += 1
-            s, o = row[cs], row[co]
-            if s in anchors:
-                ab[o] = ab.get(o, 0) + 1
-                ac[o] = ac.get(o, 0) + 1
-            if o in anchors:
-                ab[s] = ab.get(s, 0) + 1
-                ac[s] = ac.get(s, 0) + 1
-            p = _polarity(row[cp])
-            preds[p] = preds.get(p, 0) + 1
+            yield row[ci], row[cp], row[cs], row[co]
     finally:
         fh.close()
+
+
+def iter_rows(path):
+    """The one row stream for both corpus forms, by filename shape."""
+    if path.endswith(".sql") or path.endswith(".sql.gz"):
+        return iter_sql(path)
+    return iter_csv(path)
+
+
+def a_leg(path, anchors):
+    """Pass 1: A's predications -> (AB counts, AC counts, polarity
+    census, tuple count). Direction-agnostic: every row with A on
+    either side counts the other side once as B candidate and once
+    as direct-connection evidence."""
+    ab, ac, preds = {}, {}, {}
+    rows = 0
+    for _pmid, pred, s, o in iter_rows(path):
+        rows += 1
+        if s in anchors:
+            ab[o] = ab.get(o, 0) + 1
+            ac[o] = ac.get(o, 0) + 1
+        if o in anchors:
+            ab[s] = ab.get(s, 0) + 1
+            ac[s] = ac.get(s, 0) + 1
+        p = _polarity(pred)
+        preds[p] = preds.get(p, 0) + 1
     return ab, ac, preds, rows
 
 
 def b_adjacency(path, bset, pairs_path):
     """Pass 2: rows involving a B-set member -> B totals + pairs TSV.
 
-    B totals are CORPUS-WIDE (every row the B participates in, A-side
-    or not) - the specificity denominator; a generic connector shows
-    its true corpus weight and demotes itself in pass 3. The pairs
-    TSV carries (b, c, polarity) one row per evidence row; pass 3
-    externally sorts and counts it (memory-light at 62M-row scale).
+    B totals are CORPUS-WIDE (every row the B participates in) - the
+    specificity denominator; a generic connector shows its true
+    corpus weight and demotes itself in pass 3. The pairs TSV carries
+    (b, c, polarity) one row per evidence row; pass 3 externally
+    sorts and counts it (memory-light at 62M-row scale).
     """
     btot = {}
     n = 0
-    fh, reader, cols = open_corpus(path)
-    ci, cp, cs, co = (cols["PMID"], cols["PREDICATE"],
-                      cols["SUBJECT_CUI"], cols["OBJECT_CUI"])
     out = open(pairs_path, "w", encoding="utf-8")
     try:
-        for row in reader:
-            s, o = row[cs], row[co]
+        for _pmid, pred, s, o in iter_rows(path):
             b_side = None
             if s in bset:
                 b_side, other = s, o
@@ -202,19 +274,17 @@ def b_adjacency(path, bset, pairs_path):
                 btot[o] = btot.get(o, 0) + 1
             if b_side is None:
                 continue
+            pol = _polarity(pred)
             if s in bset and o in bset:
-                # both sides are B-set members: the pair is evidence
-                # in BOTH directions (b1->b2 and b2->b1) - each row
-                # writes two pairs, one per direction, honest.
-                out.write("%s\t%s\t%s\n" % (s, o, _polarity(row[cp])))
-                out.write("%s\t%s\t%s\n" % (o, s, _polarity(row[cp])))
+                # both sides are B-set members: evidence in BOTH
+                # directions, two pairs, honest.
+                out.write("%s\t%s\t%s\n" % (s, o, pol))
+                out.write("%s\t%s\t%s\n" % (o, s, pol))
                 n += 2
                 continue
-            out.write("%s\t%s\t%s\n" % (b_side, other,
-                                        _polarity(row[cp])))
+            out.write("%s\t%s\t%s\n" % (b_side, other, pol))
             n += 1
     finally:
-        fh.close()
         out.close()
     return btot, n
 
@@ -238,21 +308,14 @@ def aggregate_pairs(pairs_path):
 def rank(anchors, ab, ac, btot, pairs, min_ab, min_bc, max_ac, top):
     """Pass 3b: the gate + the specificity-weighted score.
 
-    score = (AB * AB/B_total) * BC  - the A-evidence scaled by how
-    SELECTIVE the B is for A (the load-bearing weighting), times the
-    B-C evidence. Deterministic order: score desc, then B asc, then
-    C asc (the report's rows never shuffle between runs).
+    Degenerate-triangle exclusions (found live in the sandbox demo):
+    an anchor is NEVER a candidate C, and b == c self-pairs never
+    flag. score = (AB * AB/B_total) * BC - the A-evidence scaled by
+    how SELECTIVE the B is for A (the load-bearing weighting), times
+    the B-C evidence. Deterministic: score desc, then B asc, C asc.
     """
     rows = []
     for (b, c), d in pairs.items():
-        # THE DEGENERATE-TRIANGLE EXCLUSIONS (found live in the
-        # sandbox demo, Dec 31 2026): (1) an anchor is NEVER a
-        # candidate C - direct A-connected concepts (e.g. C_MYOC
-        # with AC=30) enter the B-set legitimately, and their pairs
-        # back to A would pass every gate (ac[A] reads 0: A is
-        # trivially unconnected to itself) and dominate the ranking
-        # as A-B-A triangles - never a Swanson shape; (2) b == c is
-        # a self-pair, never evidence.
         if c in anchors or b == c:
             continue
         abn = ab.get(b, 0)
@@ -278,8 +341,7 @@ def rank(anchors, ab, ac, btot, pairs, min_ab, min_bc, max_ac, top):
 
 def scan(path, anchors, min_ab, min_bc, max_ac, top, out_dir, tag=""):
     """The whole instrument: two corpus passes, one sort, one rank,
-    two artifacts (ranked TSV + Markdown report). Returns the report
-    path (printed, not assumed)."""
+    two artifacts. Returns (tsv, md, ranked, flagged)."""
     t0 = time.time()
     if not os.path.isfile(path):
         raise CorpusShapeError("corpus not found: %s" % path)
@@ -313,15 +375,18 @@ def scan(path, anchors, min_ab, min_bc, max_ac, top, out_dir, tag=""):
                 " top: %d\n\n" % (sorted(anchors), min_ab, min_bc,
                                   max_ac, top))
         f.write("## Corpus and passes\n\n")
-        f.write("- corpus: %s\n- pass1 rows: %d\n- B-set: %d"
-                " (ab >= min_ab)\n- pairs rows written: %d\n"
-                "- distinct (b,c) pairs: %d\n- polarity census:"
-                " %r\n\n"
-                % (path, rows1, len(bset), npairs, len(pairs), preds))
+        f.write("- corpus: %s (%s form)\n- pass1 tuples: %d\n"
+                "- B-set: %d (ab >= min_ab)\n- pairs rows written:"
+                " %d\n- distinct (b,c) pairs: %d\n- polarity "
+                "census: %r\n\n"
+                % (path, "SQL dump" if (path.endswith(".sql")
+                                        or path.endswith(".sql.gz"))
+                   else "CSV", rows1, len(bset), npairs,
+                   len(pairs), preds))
         f.write("## Gate arithmetic (disclosed, never silent)\n\n")
-        f.write("- pairs passing all three gates: %d (the ranked"
-                " output is the top %d of these)\n\n" % (total_flagged,
-                                                        len(ranked)))
+        f.write("- pairs passing all three gates: %d (the ranked "
+                "output is the top %d of these)\n\n"
+                % (total_flagged, len(ranked)))
         f.write("## Top flags (score = (AB x AB/B_total) x BC; the"
                 " B-specificity weighting is load-bearing)\n\n")
         for r in ranked:
@@ -343,14 +408,14 @@ def scan(path, anchors, min_ab, min_bc, max_ac, top, out_dir, tag=""):
                 "away)\n- the known-list recovery instrument (13c's"
                 " honesty gate) validates this instrument's output"
                 " against the recorded known list\n- runtime %.1fs "
-                "in this run; corpus-scale runs are hours-class at "
-                "the Python csv rate (recorded, never guessed)\n"
+                "in this run; the SQL path streams at the census's "
+                "measured rate, the CSV path at the csv-module "
+                "rate (recorded, never guessed)\n"
                 % (time.time() - t0))
-    for p in (pairs_path,):
-        try:
-            os.remove(p)
-        except OSError:
-            pass
+    try:
+        os.remove(pairs_path)
+    except OSError:
+        pass
     return tsv, md, len(ranked), total_flagged
 
 
@@ -360,7 +425,9 @@ def main(argv=None):
     ap.add_argument("--a", action="append", required=True,
                     help="anchor CUI (repeatable; MG = C0026896)")
     ap.add_argument("--corpus", required=True,
-                    help="SemMedDB predications CSV path")
+                   help="SemMedDB PREDICATION corpus: the MySQL dump "
+                        "(*.sql.gz, the staged VER43 form) or a "
+                        "predications CSV")
     ap.add_argument("--min-ab", type=int, default=10)
     ap.add_argument("--min-bc", type=int, default=10)
     ap.add_argument("--max-ac", type=int, default=5)

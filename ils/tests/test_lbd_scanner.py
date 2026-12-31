@@ -298,6 +298,123 @@ def test_19_gzip_corpus_transparent():
     assert not any(r["c"] == A for r in rows)   # triangle fix holds
 
 
+# ---- the SQL-dump form (the staged VER43 corpus, found live at the
+# Dec 31 handoff: semmedVER43_2024_R_PREDICATION.sql.gz is a MySQL
+# dump, NOT a CSV - the scanner reuses the census's PROVEN tuple
+# regex rather than a blind SQL parser)
+
+def _sql_dump(rows):
+    """Wrap probe rows as PREDICATION INSERT tuples (the census's
+    15-field shape), with quote escapes to exercise unq()."""
+    out = ["-- MySQL dump 10.13  Distrib 8.0.27",
+           "CREATE TABLE `PREDICATION` (",
+           "  `PREDICATION_ID` int unsigned NOT NULL,",
+           "  `SENTENCE_ID` int unsigned NOT NULL,",
+           "  `PMID` varchar(20), `PREDICATE` varchar(50),",
+           "  `SUBJECT_CUI` varchar(255), `SUBJECT_NAME` varchar(999),",
+           "  `SUBJECT_SEMTYPE` varchar(50), `SUBJECT_NOVELTY` tinyint(1),",
+           "  `OBJECT_CUI` varchar(255), `OBJECT_NAME` varchar(999),",
+           "  `OBJECT_SEMTYPE` varchar(50), `OBJECT_NOVELTY` tinyint(1),",
+           "  `FACT_VALUE` char(20), `MOD_SCALE` char(20), `MOD_VALUE` float(3,2)",
+           ") ENGINE=InnoDB;",
+           "INSERT INTO `PREDICATION` VALUES "]
+    tuples = []
+    for i, (subj, obj, pred) in enumerate(rows, 1):
+        # an embedded escaped quote exercises unq()'s \' handling
+        sname = "S %s O\\'Brien" % subj
+        oname = "O %s" % obj
+        tuples.append("(%d,0,'1','%s','%s','%s','aabb',0,'%s','%s',"
+                      "'ccdd',0,NULL,NULL,NULL)"
+                      % (i, pred, subj, sname, obj, oname))
+    out.append(",\n".join(tuples) + ";\n")
+    return "\n".join(out)
+
+
+def _probe_rows():
+    """The raw probe rows (subject, object, predicate), repeatable."""
+    rows = []
+
+    def add(s, o, p, n):
+        rows.extend([(s, o, p)] * n)
+
+    add(A, B_COMP, "PROCESS_OF", 12)
+    add(B_COMP, C_AMD, "PART_OF", 15)
+    add(A, B_RITUX, "TREATS", 14)
+    add(B_RITUX, C_MEMN, "TREATS", 11)
+    add(A, B_FQ, "NEG_TREATS", 9)
+    add(B_FQ, C_AORTA, "NEG_TREATS", 16)
+    add(A, B_GENERIC, "ASSOCIATED_WITH", 12)
+    add(B_GENERIC, C_GENERIC_SIDE, "ASSOCIATED_WITH", 18)
+    for i in range(200):
+        add(B_GENERIC, "C_FLOOR%d" % i, "ASSOCIATED_WITH", 10)
+    add(A, B_THYM, "ASSOCIATED_WITH", 20)
+    add(B_THYM, C_MYOC, "ASSOCIATED_WITH", 12)
+    add(A, C_MYOC, "ASSOCIATED_WITH", 30)
+    add(A, C_AMD, "ASSOCIATED_WITH", 2)
+    return rows
+
+
+def test_20_sql_dump_form_flags_identically():
+    """The SQL-dump corpus (the staged VER43 form) must produce the
+    SAME flags as the CSV form - the two readers agree on the row
+    stream, escapes and all."""
+    import gzip
+    d = tempfile.mkdtemp()
+    gz = os.path.join(d, "semmedVER43_R_PREDICATION.sql.gz")
+    with gzip.open(gz, "wt", encoding="latin-1") as f:
+        f.write(_sql_dump(_probe_rows()))
+    out = os.path.join(d, "out")
+    tsv, md, n, tot = ls.scan(gz, {A}, 5, 5, 5, 10, out, "t20")
+    _, rows = _tsv(tsv)
+    order = [(r["b"], r["c"]) for r in rows]
+    assert order[0] == (B_RITUX, C_MEMN), order
+    assert order[1] == (B_COMP, C_AMD), order
+    assert (B_FQ, C_AORTA) in order[:4], order
+    fq = [r for r in rows if r["b"] == B_FQ and r["c"] == C_AORTA][0]
+    assert int(fq["bc_neg"]) == 16 and int(fq["bc_pos"]) == 0
+    assert not any(r["c"] == A for r in rows)
+    assert not any(r["c"] == C_MYOC for r in rows)  # the non-gap holds
+    assert order[-1][0] == B_GENERIC, order          # the floor holds
+    with open(md, encoding="utf-8") as f:
+        assert "SQL dump" in f.read()
+
+
+def test_21_sql_shape_gate_bites():
+    """A .sql.gz that is NOT the PREDICATION dump aborts LOUD -
+    never a silent misparse (the trusted-source-gate doctrine)."""
+    import gzip
+    d = tempfile.mkdtemp()
+    bad = os.path.join(d, "wrong_table.sql.gz")
+    with gzip.open(bad, "wt", encoding="latin-1") as f:
+        f.write("-- MySQL dump\nCREATE TABLE `SENTENCE` (x int);\n"
+                "INSERT INTO `SENTENCE` VALUES (1);\n")
+    try:
+        next(ls.iter_sql(bad))   # iter_sql is a GENERATOR - consume
+        # to force the shape gate (found in rehearsal: a bare call
+        # only creates the generator and the gate never runs)
+        raise AssertionError("the SQL shape gate did not bite")
+    except ls.CorpusShapeError as exc:
+        assert "PREDICATION" in str(exc), exc
+
+
+def test_22_sql_tuple_split_across_chunks_completes():
+    """The census's chunk-boundary carry: a tuple split across two
+    read chunks must still parse (the unmatched tail carries into
+    the next chunk)."""
+    import gzip
+    d = tempfile.mkdtemp()
+    gz = os.path.join(d, "split.sql.gz")
+    text = _sql_dump(_probe_rows())
+    cut = text.find("INSERT INTO") + 200   # mid-first-tuple
+    with gzip.open(gz, "wt", encoding="latin-1") as f:
+        f.write(text[:cut] + "\n" + text[cut:])
+    out = os.path.join(d, "out")
+    tsv, _, n, _ = ls.scan(gz, {A}, 5, 5, 5, 10, out, "t22")
+    assert n > 0
+    _, rows = _tsv(tsv)
+    assert any(r["b"] == B_COMP and r["c"] == C_AMD for r in rows)
+
+
 def test_17_anchor_never_a_candidate_c():
     """THE DEGENERATE TRIANGLE (found live in the sandbox demo): a
     direct-A concept (myocarditis, AC=30) enters the B-set, and its
