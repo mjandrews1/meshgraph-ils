@@ -99,18 +99,32 @@ def _page(title, body, active=""):
             % (_esc(title), htmx, nav, body))
 
 
+def _status_label(status):
+    """Lay-readable label for a work's indexing status (Mark's spec,
+    Dec 31: 'catalog_indexed'/'coci_stub' mean nothing to a patron).
+    The RAW code rides in the badge's title tooltip - the honest
+    disclosure for anyone who needs the store's own vocabulary."""
+    return {
+        "medline_indexed": "PubMed article",
+        "catalog_indexed": "Library catalog record",
+        "coci_stub": "Brief citation - full record pending",
+    }.get(status, status)
+
+
 def _card(work):
     """One work as a structured card (the honest badge included)."""
     wid = work.get("work_id", "")
+    st = work.get("status", "")
     return (
         '<article class="work">\n'
         '<h3><a href="/ui/citation/%s">%s</a></h3>\n'
-        '<p class="meta">%s<span class="badge">%s</span></p>\n'
+        '<p class="meta">%s<span class="badge" title="status: %s">%s'
+        "</span></p>\n"
         "</article>\n"
         % (_esc(wid), _esc(work.get("title", "")),
            _esc(" / ".join(x for x in (work.get("first_author", ""),
                                        work.get("year", "")) if x)),
-           _esc(work.get("status", ""))))
+           _esc(st), _esc(_status_label(st))))
 
 
 def _err_page(status, message):
@@ -373,7 +387,8 @@ def citation_page(work_id, meshsort=""):
         '<p class="crumb"><a href="/">Home</a> / record</p>\n'
         "<h1>%s</h1>\n"
         '<p class="byline">%s</p>\n'
-        '<p class="meta">%s &middot; <span class="badge">%s</span>'
+        '<p class="meta">%s &middot; <span class="badge" '
+        'title="status: %s">%s</span>'
         " &middot; %s</p>\n"
         "<section>\n<h2>MeSH headings%s</h2>\n%s\n<ul class=\"chips\">\n%s"
         "</ul>\n</section>\n"
@@ -382,7 +397,9 @@ def citation_page(work_id, meshsort=""):
         "<section>\n<h2>Cited by%s</h2>\n%s\n</section>\n"
         '<p class="more"><a href="/opac/citation/%s?meshsort=%s">JSON</a></p>\n'
         % (_esc(r.get("title", "")), _esc(r.get("byline", "")),
-           _esc(r.get("year", "")), _esc(r.get("indexing_status", "")),
+           _esc(r.get("year", "")),
+           _esc(r.get("indexing_status", "")),
+           _esc(_status_label(r.get("indexing_status", ""))),
            _esc(r.get("first_author", "")),
            " (" + _esc(ms) + ")", toggle, chips, links_html,
            cextra, cites, xextra, cited,
@@ -504,7 +521,8 @@ def search_page(q, fields, limit, offset):
                _esc(w.get("work_id", "")), _esc(w.get("title", "")),
                _esc(w.get("first_author", "")),
                _esc(w.get("year", "")),
-               _esc(w.get("status", "")))
+               _esc(_status_label(w.get("status", "")),
+                    ))
             for i, w in enumerate(works, 1))
         cards = ('<ol class="hitlist">\n%s</ol>\n' % entries)
     else:
