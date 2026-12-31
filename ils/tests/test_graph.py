@@ -197,10 +197,14 @@ def test_02_bad_fields_400_from_search_gate():
     assert st == 400 and obj["error"] == "bad fields"
 
 
-def test_03_syntax_error_400_not_500():
+def test_03_gate_bites_never_500():
+    """AMENDED for the Dec 31 tokenize-and-quote ruling: 'gout AND'
+    is a quoted-token search now (200), not a grammar error. The
+    graph's inherited-gate 400 is retargeted to bad fields, which
+    search still bites and the graph propagates untouched."""
     _companion()
-    st, obj = _route("/opac/graph?q=gout+AND")
-    assert st == 400 and "detail" in obj
+    st, obj = _route("/opac/graph?q=gout+AND&fields=nothing")
+    assert st == 400 and obj["error"] == "bad fields"
 
 
 def test_04_absent_companion_503():
@@ -385,8 +389,11 @@ def test_18_graph_page_empty_window_honest():
 
 
 def test_19_graph_page_bad_query_honest_page():
+    """AMENDED with test_03: the retired operator-word class is a
+    normal search now; the honest-400 page is exercised via bad
+    fields, which the inherited gate still bites."""
     _companion()
-    st, html = _ui("/ui/graph?q=gout+AND")
+    st, html = _ui("/ui/graph?q=gout+AND&fields=nothing")
     assert st == 400 and "bad graph" in html
 
 

@@ -535,13 +535,23 @@ def search_page(q, fields, limit, offset):
                   "showing %d-%d of %d</span></p>\n"
                   % (prev, nxt, off + 1, off + len(works), total)
                   if works else "")
+    # Mark's spec (Dec 31): the graph option is suppressed BOTH on
+    # an honest empty AND on a relationally-empty result set - the
+    # window has no inter-work citations and no shared bare
+    # descriptors, so the drawing would be edgeless columns; nothing
+    # to see, no link offered (the same window, checked by the same
+    # edge classes the graph route draws).
+    has_relations = False
+    if works:
+        has_relations = _srv.window_has_relations(
+            _srv.DB, [w.get("work_id", "") for w in works])
     graph_link = ('<p class="more"><a href="/ui/graph?%s">'
                   "Graph view &rarr;</a> "
                   '<span class="count">the same window, drawn as a '
                   "graph of related works</span></p>\n"
                   % urlencode({"q": q, "fields": fields,
                                "limit": str(lim),
-                               "offset": str(off)})) if works else ""
+                               "offset": str(off)})) if has_relations else ""
     # no results = no window to draw and no data face to offer
     # (Mark's spec: the graph and JSON links are suppressed on an
     # honest-empty result - there is nothing to see either way)

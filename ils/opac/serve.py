@@ -957,6 +957,41 @@ def graph(db, q, fields="title,abstract", limit="", offset=""):
     }
 
 
+def window_has_relations(db, work_ids):
+    """Would the result graph draw ANY edge for this window? (Mark's
+    spec, Dec 31 2026: suppress the graph option when the result set
+    is relationally empty - no inter-window citations, no shared bare
+    descriptors; the two edge classes the graph route draws, and
+    nothing else, by construction.) Early-exits on the first edge;
+    reads the same spaces the graph route reads, in the same shapes
+    (a boolean, cheaper than the drawing itself). Pilot band: ~2
+    point selects per window work, the same cost class as the graph
+    page's own node reads."""
+    win = list(dict.fromkeys(w for w in work_ids if w))
+    if len(win) < 2:
+        return False
+    winset = set(win)
+    descs = {}
+    for wid in win:
+        rows = _rows(db.select(MESH_EDGE_SPACE, (wid,)))
+        seen = set()
+        out = []
+        for r in rows:
+            if r[3] == "" and r[1] not in seen:
+                seen.add(r[1])
+                out.append(r[1])
+        descs[wid] = out
+    for i, a in enumerate(win):
+        for b in win[i + 1:]:
+            if set(descs[a]) & set(descs[b]):
+                return True
+    for wid in win:
+        for c in _rows(db.select(CITE_EDGE_SPACE, (wid,))):
+            if c[1] in winset:
+                return True
+    return False
+
+
 def _int_param(raw, default, cap):
     """Sanitized int query param: default when absent, capped, None
     (-> the caller 400s) when malformed or negative."""

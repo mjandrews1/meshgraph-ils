@@ -55,11 +55,46 @@ ROWS = [
 ]
 
 
+# mesh_edge rows (work_id, dui, version, qual, status): PMID_1 and
+# PMID_2 share D006073, so the default stub's windows carry relations
+# (the graph option renders); cite_edge (src, dst, source): PMID_1
+# cites PMID_2. The relations-empty tests inject an empty variant.
+MESH_EDGE = [
+    ("PMID_1", "D006073", "2026", "", "medline_indexed"),
+    ("PMID_2", "D006073", "2026", "", "medline_indexed"),
+]
+CITE_EDGE = [("PMID_1", "PMID_2", "pubmed")]
+
+
 class StubConn:
+    """Shape-honest for the spaces the search page's relation check
+    reads (the test_graph.py idiom); the citation pour keeps its
+    original page behavior."""
+
+    def __init__(self, mesh=None, cites=None):
+        self.mesh = MESH_EDGE if mesh is None else mesh
+        self.cites = CITE_EDGE if cites is None else cites
+
     def select(self, space, key, index=0, iterator=None, limit=None):
+        k = tuple(key)
+        if space == "mesh_edge" and len(k) == 1:
+            return [r for r in self.mesh if r[0] == k[0]]
+        if space == "cite_edge" and len(k) == 1:
+            return [r for r in self.cites if r[0] == k[0]]
         if iterator not in ("GE", "GT") or iterator == "GT":
             return []
         return list(ROWS)
+
+
+class StubDB:
+    """serve reads DB at call time; the search page's relation check
+    goes through db.select exactly like the graph route's."""
+
+    def __init__(self, conn=None):
+        self._conn = conn or StubConn()
+
+    def select(self, space, key, index=0):
+        return self._conn.select(space, key, index, "GE", 1000)
 
 
 _COMPANION = None
@@ -74,6 +109,7 @@ def _companion():
         fts_pour.pour(StubConn(), _COMPANION)
         _OLD_ENV = os.environ.get("ILS_FTS_DB")
         os.environ["ILS_FTS_DB"] = _COMPANION
+        _S.DB = StubDB()   # the search page's relation check reads it
     return _COMPANION
 
 
@@ -282,6 +318,34 @@ def test_21_empty_result_suppresses_graph_and_json():
     assert "/opac/search?" not in html, "no data face to offer"
     _, html2 = _ui("/ui/search?q=gout")
     assert "Graph view" in html2 and "JSON" in html2
+
+
+def test_22_window_relations_unit():
+    """The relation check's own truth table: a shared bare descriptor
+    or an inter-window citation means the graph CAN draw; an
+    edgeless window or a single work means it cannot."""
+    _companion()
+    db = _S.DB
+    assert _S.window_has_relations(db, ["PMID_1", "PMID_2"]) is True
+    assert _S.window_has_relations(db, ["PMID_1", "PPR_1"]) is False
+    assert _S.window_has_relations(db, ["PMID_1"]) is False
+
+
+def test_23_graph_link_suppressed_when_no_relations():
+    """Mark's spec (b): a POPULATED result set whose works carry no
+    inter-work citations and no shared descriptors suppresses the
+    graph option - edgeless columns are nothing to offer."""
+    _companion()
+    save = _S.DB
+    _S.DB = StubDB(StubConn(mesh=[], cites=[]))
+    try:
+        _, html = _ui("/ui/search?q=gout")
+        assert "Graph view" not in html, (
+            "the window is relationally empty - nothing to draw")
+    finally:
+        _S.DB = save
+    _, html2 = _ui("/ui/search?q=gout")
+    assert "Graph view" in html2, "relations present: the link stays"
 
 
 def main():
