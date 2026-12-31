@@ -139,22 +139,16 @@ def home():
         "served from one curated graph.</p>\n"
         "<section>\n<h2>Search</h2>\n"
         '<form method="get" action="/ui/search" class="searchbox">\n'
-        '<label for="q">Search titles</label>\n'
+        '<label for="q">Search titles &amp; abstracts</label>\n'
         '<input type="search" id="q" name="q" '
         'placeholder="e.g. gout kidney">\n'
         '<button type="submit">Search</button>\n</form>\n'
-        "<p>Free-text search is live: titles today; abstracts join "
-        "when their pour arrives; alternate, uniform and series "
-        "titles when their loader slice lands. The MeSH tree and "
-        "facets remain the precision instruments for navigation.</p>\n"
-        "<h2>Start browsing</h2>\n"
-        "<ul class=\"entries\">\n"
-        '<li><a href="/ui/mesh/D006073">Gout</a> '
-        "- a sample descriptor (D006073)</li>\n"
-        '<li><a href="/ui/tree/C10">Neurological Diseases</a> '
-        "- walk the MeSH tree from category C10</li>\n"
-        '<li><a href="/ui/about">About</a> - sources and currency</li>\n'
-        "</ul>\n</section>\n"
+        "<p>Free-text search defaults to titles and abstracts; "
+        "alternate, uniform and series titles join when their "
+        "loader slice lands. The MeSH tree and facets remain the "
+        "precision instruments for navigation.</p>\n"
+        '<p><a href="/ui/about">About</a> - sources and currency</p>\n'
+        "</section>\n"
         "<section>\n<h2>For machines</h2>\n"
         "<p>Every page here has a JSON counterpart on the same server: "
         '<code>/opac/mesh/&lt;dui&gt;</code>, '
@@ -480,7 +474,7 @@ def search_page(q, fields, limit, offset):
     preserves the query. The machine face serves the same data at
     /opac/search."""
     q = q or ""
-    fields = fields or "title"
+    fields = fields or "title,abstract"
     sstat, obj = _srv.search(q, fields, limit, offset)
     if sstat == 400:
         detail = obj.get("detail") or obj.get("error", "bad request")
@@ -636,7 +630,7 @@ def graph_page(q, fields, limit, offset):
     an invented drawing); the legend keeps the published-vs-inferred
     line visible (the binding requirement, on the human face too)."""
     q = q or ""
-    fields = fields or "title"
+    fields = fields or "title,abstract"
     gstat, obj = _srv.graph(_srv.DB, q, fields, limit, offset)
     if gstat == 400:
         detail = obj.get("detail") or obj.get("error", "bad request")

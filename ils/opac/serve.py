@@ -821,7 +821,7 @@ GRAPH_SHARED_LIST_CAP = 20
 GRAPH_DESC_CAP = 8
 
 
-def graph(db, q, fields="title", limit="", offset=""):
+def graph(db, q, fields="title,abstract", limit="", offset=""):
     """GET /opac/graph?q=&fields=&limit=&offset= (item 26b).
 
     THE SEARCH RESULT WINDOW AS A NODE GRAPH (the result-graph slice,
@@ -970,7 +970,7 @@ def _int_param(raw, default, cap):
     return min(v, cap)
 
 
-def search(q, fields="title", limit="", offset=""):
+def search(q, fields="title,abstract", limit="", offset=""):
     """GET /opac/search?q=&fields=&limit=&offset= (item 26, cycle 2).
 
     THE QUERY GATE (fail loud, never fail-open - the fuzz panel's
@@ -1083,10 +1083,10 @@ def route(path_and_query, auth_header):
     if len(segs) == 3 and segs[0] == "opac" and segs[1] == "serial":
         return serial(db, segs[2])
     if len(segs) == 2 and segs[0] == "opac" and segs[1] == "search":
-        return search(_one(qs, "q"), _one(qs, "fields") or "title",
+        return search(_one(qs, "q"), _one(qs, "fields") or "title,abstract",
                       _one(qs, "limit"), _one(qs, "offset"))
     if len(segs) == 2 and segs[0] == "opac" and segs[1] == "graph":
-        return graph(db, _one(qs, "q"), _one(qs, "fields") or "title",
+        return graph(db, _one(qs, "q"), _one(qs, "fields") or "title,abstract",
                      _one(qs, "limit"), _one(qs, "offset"))
     if (len(segs) == 4 and segs[0] == "staff" and segs[1] == "space"
             and segs[3] == "count"):
