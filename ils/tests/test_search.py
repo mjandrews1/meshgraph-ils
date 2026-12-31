@@ -50,6 +50,8 @@ ROWS = [
      "", "C. Citer", "Citer C", "", ""),
     ("PPR_1", "Urate transport in preprint form.", "2025",
      "preprint_indexed", "", "D. Early", "Early D", "", ""),
+    ("PMID_4", "The X-Files episode guide and kidney transplant.",
+     "1998", "medline_indexed", "", "F. Mulder", "Mulder F", "", ""),
 ]
 
 
@@ -105,10 +107,48 @@ def test_03_overlong_q_400():
     assert st == 400 and "over" in obj.get("detail", "")
 
 
-def test_04_syntax_error_400_not_500():
+def test_04_operator_words_tokenize_not_grammar():
+    """REPURPOSED by the Dec 31 2026 PI ruling (the tokenize-and-quote
+    gate, after Mark's live 'The X-Files' probe): 'gout AND' is no
+    longer a grammar error - the operator word is a QUOTED TOKEN now,
+    a legitimate term search. The old 400 class is retired by
+    design; the OperationalError branch stays as belt and
+    suspenders for future syntax classes."""
     _companion()
     st, obj = _route("/opac/search?q=gout+AND")
-    assert st == 400 and "detail" in obj, "the gate bites, never 500"
+    assert st == 200, (st, obj)   # quoted tokens, never grammar
+
+
+def test_18_the_x_files_hyphen_class_is_safe():
+    """THE LIVE PROBE, PINNED: Mark searched 'The X-Files' on the
+    patron face and the engine 400'd ('no such column: Files' - the
+    hyphen collided with FTS5's column-filter grammar). Under the
+    tokenize-and-quote gate it is a normal search, hyphens safe
+    forever."""
+    _companion()
+    st, obj = _route("/opac/search?q=The+X-Files")
+    assert st == 200, (st, obj)
+    ids = {w["work_id"] for w in obj["results"]}
+    assert "PMID_4" in ids, obj
+
+
+def test_19_punctuation_only_is_honest_empty():
+    """A query of nothing but punctuation has no usable tokens - the
+    honest-empty class, never an error (the empty-q convention)."""
+    _companion()
+    st, obj = _route("/opac/search?q=---+%21%21%21")
+    assert st == 200 and obj["total"] == 0 and obj["results"] == [], (
+        st, obj)
+
+
+def test_20_embedded_quotes_cannot_inject_grammar():
+    """A patron's double-quote is doubled inside the literal - the
+    quoting can never be broken out of (the gate's own injection
+    class)."""
+    _companion()
+    st, obj = _route('/opac/search?q=%22gout%22+AND')
+    assert st == 200, (st, obj)
+    assert {w["work_id"] for w in obj["results"]}, obj
 
 
 def test_05_bad_limit_400():
@@ -191,24 +231,36 @@ def test_13_search_page_renders():
     assert "/ui/citation/PMID_1" in html
 
 
-def test_14_search_page_bad_query_honest_page():
+def test_14_search_page_retargets_honest_400s():
+    """AMENDED for the Dec 31 pins: the 'gout AND' input is no longer
+    an error class under the tokenize-and-quote gate (it is a normal
+    token search), and the UI field toggles are gone. The page's
+    honest-400 rendering is still exercised - via bad fields, which
+    the gate still bites."""
     _companion()
-    st, html = _ui("/ui/search?q=gout+AND")
+    st, html = _ui("/ui/search?q=gout+AND&fields=nothing")
     assert st == 400 and "bad search" in html
 
 
-def test_15_search_page_field_toggles():
+def test_15_search_page_no_field_toggles():
+    """The Dec 31 ruling: the field-choice toggles are GONE from the
+    patron page; titles+abstracts is the declared default and the
+    count line still discloses the active field."""
     _companion()
     _, html = _ui("/ui/search?q=gout")
-    assert "titles" in html and "titles+abstracts" in html
-    assert "all fields" in html
+    assert "titles+abstracts" not in html and "all fields" not in html
+    assert "field: title,abstract" in html
 
 
 def test_16_home_carries_the_search_box():
+    """AMENDED for the Dec 31 pins: the home label reads 'Search
+    titles & abstracts' (the widened default) and the browsing
+    scaffold links are gone."""
     _companion()
     _, html = _ui("/")
-    assert "Search titles" in html
-    assert "Free-text search is live: titles today" in html
+    assert "Search titles &amp; abstracts" in html
+    assert "Free-text search defaults to titles and abstracts" in html
+    assert "Start browsing" not in html
 
 
 def test_17_ui_and_json_faces_agree():

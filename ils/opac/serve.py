@@ -971,6 +971,32 @@ def _int_param(raw, default, cap):
     return min(v, cap)
 
 
+def _fts_match(q, colspec):
+    """The tokenize-and-quote gate (the Dec 31 2026 PI ruling, after
+    Mark's live 'The X-Files' probe 400'd with the engine's own 'no
+    such column: Files'): FTS5 is a query LANGUAGE, and bare patron
+    punctuation collided with its grammar - the hyphen was read as a
+    column-filter operator and the following word as a column name.
+    Every whitespace-separated patron token is now a QUOTED FTS5
+    string literal, so punctuation can NEVER become grammar; pure
+    punctuation tokens are dropped; the remainder ANDs. Returns ""
+    for a query with no usable tokens (the honest-empty class).
+    Belt and suspenders: the sqlite OperationalError 400 path stays
+    - if a future column set or tokenizer change reopens a syntax
+    class, the gate still fails loud, never 500."""
+    toks = []
+    for t in q.split():
+        if not any(c.isalnum() or ord(c) >= 128 for c in t):
+            continue
+        toks.append('"%s"' % t.replace('"', '""'))
+    if not toks:
+        return ""
+    body = " ".join(toks)
+    if colspec is None:
+        return body
+    return "{%s} : (%s)" % (colspec, body)
+
+
 def search(q, fields="title,abstract", limit="", offset=""):
     """GET /opac/search?q=&fields=&limit=&offset= (item 26, cycle 2).
 
@@ -1004,9 +1030,14 @@ def search(q, fields="title,abstract", limit="", offset=""):
     if not os.path.isfile(path):
         return 503, {"error": "search unavailable"}
     if fields == "all":
-        match = q
+        match = _fts_match(q, None)
     else:
-        match = "{%s} : (%s)" % (" ".join(FTS_FIELDS[fields]), q)
+        match = _fts_match(q, " ".join(FTS_FIELDS[fields]))
+    if not match:
+        # every token was pure punctuation: nothing to match - the
+        # honest-empty class, never an error (the empty-q convention)
+        return 200, {"q_len": len(q), "fields": fields, "total": 0,
+                     "results": [], "limit": lim, "offset": off}
     uri = "file:%s?mode=ro" % quote(path)
     db = sqlite3.connect(uri, uri=True)
     try:
