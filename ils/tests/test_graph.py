@@ -422,6 +422,24 @@ def test_22_degree_counts_rendered_edges_only():
     assert deg["PMID_2"] == 3, deg
 
 
+def test_23_drawn_nodes_are_selectable():
+    """Mark's spec (Dec 31): every drawn node is a real SVG anchor
+    to its citation record - selectable, keyboard-reachable, no
+    client JavaScript; the anchor count equals the drawn node
+    count, and the list below still carries the same links (the
+    drawing is never the only route to a work)."""
+    _companion()
+    _, html = _ui("/ui/graph?q=gout")
+    import re
+    anchors = re.findall(r'class="gnode-link" href="/ui/citation/([^"]+)"',
+                         html)
+    assert anchors, "no selectable nodes in the drawing"
+    assert html.count('class="gnode-link"') == len(anchors), (
+        "one anchor per drawn node, no strays")
+    circles = html.count('class="gnode"')
+    assert circles == len(anchors), (circles, len(anchors))
+
+
 def main():
     RESULTS = {"pass": 0, "fail": 0}
     for name, fn in sorted(globals().items()):

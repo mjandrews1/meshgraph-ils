@@ -623,6 +623,13 @@ def _graph_svg(obj):
         tip = "%s - %s" % (wid, n.get("title", ""))
         label = "%s %s" % (n.get("first_author") or wid,
                            n.get("year") or "")
+        # SELECTABLE NODES (Mark's spec, Dec 31): each drawn work is
+        # a real SVG anchor to its citation record - plain <a>, no
+        # client JavaScript, keyboard-reachable, the drawing is never
+        # the only route to a work (the list below still carries the
+        # same links).
+        parts.append('<a class="gnode-link" href="/ui/citation/%s">'
+                     % _esc(wid))
         parts.append('<g class="gnode"><circle cx="%.1f" cy="%.1f" '
                      'r="%d"><title>%s</title></circle>'
                      '<text class="gnode-label" x="%.1f" y="%.1f" '
@@ -630,6 +637,7 @@ def _graph_svg(obj):
                      "</g>\n"
                      % (x, y, radius, _esc(tip), x, y + radius + 16,
                         _esc(tip), _esc(label)))
+        parts.append("</a>\n")
     parts.append("</svg>\n")
     return "".join(parts)
 

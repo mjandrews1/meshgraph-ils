@@ -176,6 +176,12 @@ figure.graph figcaption {
   font-size: 11px;
   fill: var(--ink);
 }
+a.gnode-link { cursor: pointer; }
+a.gnode-link:hover circle,
+a.gnode-link:focus circle {
+  fill: var(--badge);
+  stroke-width: 3;
+}
 .gedge.cites { stroke: var(--accent); stroke-width: 1.6; }
 .gedge.shared_mesh {
   stroke: var(--muted);
