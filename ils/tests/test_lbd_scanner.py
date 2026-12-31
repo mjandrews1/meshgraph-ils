@@ -319,14 +319,17 @@ def _sql_dump(rows):
            ") ENGINE=InnoDB;",
            "INSERT INTO `PREDICATION` VALUES "]
     tuples = []
-    for i, (subj, obj, pred) in enumerate(rows, 1):
+    for i, row in enumerate(rows, 1):
+        subj, obj, pred = row[0], row[1], row[2]
+        ssty = row[3] if len(row) > 3 else "aabb"
+        osty = row[4] if len(row) > 4 else "ccdd"
         # an embedded escaped quote exercises unq()'s \' handling
         sname = "S %s O\\'Brien" % subj
         oname = "O %s O\\'Neil" % obj   # the escape rides the
         # OBJECT name, which the v2 name joins read for C
-        tuples.append("(%d,0,'1','%s','%s','%s','aabb',0,'%s','%s',"
-                      "'ccdd',0,NULL,NULL,NULL)"
-                      % (i, pred, subj, sname, obj, oname))
+        tuples.append("(%d,0,'1','%s','%s','%s','%s',0,'%s','%s',"
+                      "'%s',0,NULL,NULL,NULL)"
+                      % (i, pred, subj, sname, ssty, obj, oname, osty))
     out.append(",\n".join(tuples) + ";\n")
     return "\n".join(out)
 
@@ -510,6 +513,170 @@ def test_24_names_ride_the_output():
     assert "O'Neil" in hit["c_name"], hit
     with open(md, encoding="utf-8") as f:
         assert "O'Neil" in f.read()  # names ride the report
+
+# ---- v3: the preregistration spine + the declared semtype gate
+# (the automation design, Dec 31 2026: declared-not-tuned)
+
+def _probe_rows_v3():
+    """The probe corpus WITH semtypes: the v2 noise classes encoded
+    as their real UMLS classes so the declared gate can bite them -
+    dsyn diseases pass, orgm animals / bdsu specimens / spat anatomy
+    / orgf functions all fall to the declared allowlist."""
+    rows = []
+    def add(s, o, p, n, ss, os_):
+        rows.extend([(s, o, p, ss, os_)] * n)
+    # the discovery-class shapes (all dsyn C's)
+    add(A, B_COMP, "PROCESS_OF", 12, "dsyn", "aapp")
+    add(B_COMP, C_AMD, "PART_OF", 15, "aapp", "dsyn")
+    add(A, B_RITUX, "TREATS", 14, "dsyn", "phsu")
+    add(B_RITUX, C_MEMN, "TREATS", 11, "phsu", "dsyn")
+    # the v2 noise classes with their real semtypes
+    add(A, B_GENERIC, "ASSOCIATED_WITH", 12, "dsyn", "bdsu")
+    add(B_GENERIC, C_GENERIC_SIDE, "ASSOCIATED_WITH", 18, "bdsu", "orgm")
+    add(A, "C_THYM", "ASSOCIATED_WITH", 20, "dsyn", "neop")
+    add("C_THYM", "C_CAVIA", "ASSOCIATED_WITH", 30, "neop", "orgm")
+    add(A, "C_MUSCL", "ASSOCIATED_WITH", 20, "dsyn", "tisu")
+    add("C_MUSCL", "C_DIAPH", "ASSOCIATED_WITH", 30, "tisu", "spat")
+    return rows
+
+
+def _prereg_file(tmpdir, allow_c):
+    path = os.path.join(tmpdir, "lbd_prereg.tsv")
+    with open(path, "w", encoding="utf-8") as f:
+        f.write("# synthetic prereg for tests\n"
+                "measure\tsymmetric_specificity_v2\n"
+                "semtype_allow_c\t%s\n"
+                "semtype_allow_b\t\n" % allow_c)
+    return path
+
+
+def test_25_declared_semtype_gate_bites():
+    """The declared gate excludes the noise classes by their REAL
+    semtypes: orgm (Cavia), spat (diaphragm) fall; dsyn (AMD,
+    membranous) pass. The report carries the prereg sha + the
+    allowlist echo; the TSV carries c_semtype."""
+    import gzip
+    d = tempfile.mkdtemp()
+    gz = os.path.join(d, "probe_v3.sql.gz")
+    with gzip.open(gz, "wt", encoding="latin-1") as f:
+        f.write(_sql_dump(_probe_rows_v3()))
+    pr = _prereg_file(d, "dsyn,neop")
+    out = os.path.join(d, "out")
+    tsv, md, n, tot = ls.scan(gz, {A}, 5, 5, 5, 10, out, "t25",
+                             *ls.load_prereg(pr))
+    _, rows = _tsv(tsv)
+    cs = {r["c"] for r in rows}
+    assert C_AMD in cs and C_MEMN in cs, cs       # dsyn passes
+    assert "C_CAVIA" not in cs, cs                # orgm excluded
+    assert "C_DIAPH" not in cs, cs                # spat excluded
+    assert "C_GENERIC_SIDE" not in cs, cs         # orgm excluded
+    with open(md, encoding="utf-8") as f:
+        text = f.read()
+    assert "prereg file sha256:" in text
+    assert "semtype_allow_c: dsyn,neop" in text
+    assert "excluded by the declared semtype gate:" in text
+    amd = [r for r in rows if r["c"] == C_AMD][0]
+    assert amd["c_semtype"] == "dsyn", amd
+
+
+def test_26_no_prereg_means_gated_undeclared():
+    """No prereg file = NO semtype gate, and the report SAYS so
+    (an ungated scan, disclosed) - never a silent default gate."""
+    import gzip
+    d = tempfile.mkdtemp()
+    gz = os.path.join(d, "probe_v3b.sql.gz")
+    with gzip.open(gz, "wt", encoding="latin-1") as f:
+        f.write(_sql_dump(_probe_rows_v3()))
+    out = os.path.join(d, "out")
+    tsv, md, _, _ = ls.scan(gz, {A}, 5, 5, 5, 10, out, "t26")
+    _, rows = _tsv(tsv)
+    assert any(r["c"] == "C_CAVIA" for r in rows)   # ungated: passes
+    with open(md, encoding="utf-8") as f:
+        assert "prereg: NONE" in f.read()
+
+
+def test_27_empty_allowlist_is_no_gate():
+    """A prereg with an EMPTY semtype_allow_c = ungated, declared
+    as such (the empty string parses to None)."""
+    import gzip
+    d = tempfile.mkdtemp()
+    gz = os.path.join(d, "probe_v3c.sql.gz")
+    with gzip.open(gz, "wt", encoding="latin-1") as f:
+        f.write(_sql_dump(_probe_rows_v3()))
+    pr = _prereg_file(d, "")
+    out = os.path.join(d, "out")
+    tsv, md, _, _ = ls.scan(gz, {A}, 5, 5, 5, 10, out, "t27",
+                            *ls.load_prereg(pr))
+    _, rows = _tsv(tsv)
+    assert any(r["c"] == "C_CAVIA" for r in rows)
+    with open(md, encoding="utf-8") as f:
+        assert "semtype_allow_c: " in f.read()
+
+
+def test_28_independence_property_chance_connector_scores_zero():
+    """The axiomatic half (the suite's synthetic null): a CHANCE
+    connector - B's A-share and C-share both at corpus average -
+    scores orders of magnitude below a specific B's focused pair.
+    score(chance) ~ AB x (AB/Btot) x (BC/Btot) where both fractions
+    are ~corpus average; the focused pair's fractions are 10-100x
+    above it."""
+    import gzip
+    d = tempfile.mkdtemp()
+    rows = []
+    # the CHANCE connector: uniformly connected (both fractions at
+    # corpus average) - 10 A's x 100 rows + 10 D's x 100 rows
+    for i in range(1000):
+        rows.append(("C_A%d" % (i % 10), "C_CHANCE", "ASSOC",
+                     "dsyn", "aapp"))
+        rows.append(("C_CHANCE", "C_D%d" % (i % 10), "ASSOC",
+                     "aapp", "dsyn"))
+    # the FOCUSED pair: B_COMP attends to A0 and AMD almost
+    # exclusively (both fractions near their ceiling)
+    rows.extend([("C_A0", B_COMP, "PROCESS_OF", "dsyn", "aapp")] * 50)
+    rows.extend([(B_COMP, C_AMD, "PART_OF", "aapp", "dsyn")] * 20)
+    gz = os.path.join(d, "null.sql.gz")
+    with gzip.open(gz, "wt", encoding="latin-1") as f:
+        f.write(_sql_dump(rows))
+    out = os.path.join(d, "out")
+    tsv, _, _, _ = ls.scan(gz, {"C_A0"}, 5, 5, 5, 10, out, "t28")
+    _, ranked = _tsv(tsv)
+    focused = [r for r in ranked if r["b"] == B_COMP
+               and r["c"] == C_AMD]
+    chance = [r for r in ranked if r["b"] == "C_CHANCE"]
+    assert focused, ranked
+    fs = float(focused[0]["score"])
+    if chance:
+        cs = max(float(r["score"]) for r in chance)
+        # focused: 50 x (50/70) x (20/70) ~= 10.2; chance:
+        # 100 x 0.05 x 0.05 = 0.25 - an order of magnitude apart
+        assert cs < fs / 10.0, (
+            "the chance connector scored within an order of"
+            " magnitude of the focused pair - the independence"
+            " property failed: %r vs %r" % (cs, fs))
+
+
+def test_29_measure_check_reports_stringency():
+    import gzip
+    import io
+    import contextlib
+    d = tempfile.mkdtemp()
+    gz = os.path.join(d, "mc.sql.gz")
+    with gzip.open(gz, "wt", encoding="latin-1") as f:
+        f.write(_sql_dump(_probe_rows()))
+    out = os.path.join(d, "out")
+    tsv, _, _, _ = ls.scan(gz, {A}, 5, 5, 5, 10, out, "t29")
+    sys.path.insert(0, TOOLS_PATH)
+    import lbd_measure_check as mc
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        rc = mc.check(tsv, [1, 5])
+    text = buf.getvalue()
+    assert rc == 0
+    assert "score quartiles:" in text
+    assert "top-k stringency" in text
+    assert "k=  1:" in text
+    assert "HONEST DISCLOSURES" in text
+
 
 def main():
     for name, fn in sorted(globals().items()):

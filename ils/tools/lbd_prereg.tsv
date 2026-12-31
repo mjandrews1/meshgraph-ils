@@ -1,0 +1,39 @@
+# lbd_prereg.tsv - THE PREREGISTRATION SPINE (queue 13f v3, authored
+# Dec 31 2026 after the PI session: the declared-before-the-scan file;
+# every tool reads only this for its declared parameters and stamps
+# this file's sha256 into its report header - a report without a
+# prereg stamp is not a result). Lines are key<TAB>value; "#" lines
+# are comments; unknown keys are carried verbatim into the echo.
+# Amendments are REVIEWED PUSHES, never hand edits on the run host.
+# Measure: symmetric_specificity_v2 = (AB x AB/B_total) x (BC/B_total)
+# - property-checked at independence (the suite's null test: the
+# score's two fractions both read corpus-average for a chance
+# connector, and the mega-hub trap pins the failure mode it replaced).
+measure	symmetric_specificity_v2
+# The declared C-side semtype allowlist (UMLS STY abbreviations as
+# SemMedDB carries them). Disease-and-dysfunction classes only - the
+# declared-not-tuned cure for the v2 noise classes: no specimen
+# concepts (Serum, Cells), no anatomy (diaphragm, soleus, synapses),
+# no animals (Cavia, House mice, Larva, Family suidae - the queue's
+# own measured signature), no organism functions (Growth). PI may
+# amend by reviewed push (e.g. add phsu for treatment-class C's in
+# the cousins query).
+semtype_allow_c	dsyn,neop,mobd,acab,cgab,inpo,fndg
+# B-side: ungated (mechanisms, drugs, procedures, genes all make
+# legitimate intermediates; the B's own weighting polices it).
+semtype_allow_b	
+# Thresholds (echoed by the scanner; the empirical stringency is
+# reported by lbd_measure_check.py against the flagged distribution).
+thresholds	min_ab=10 min_bc=10 max_ac=5
+# The calibration design (the time-slice standard - Smalheiser's
+# "Beyond the ABCs" and the LRD review): flags on the frozen 2024
+# slice, acceptance = reconciliation against the 2025-26 PubMed layer;
+# precision@k is the declared acceptance number.
+calibration_slice	semmedVER43_2024_R_PREDICATION.sql.gz (frozen 2024)
+test_slice	pubmed26 baseline (2025-26 layer)
+precision_at	k=10,50,200
+# The honesty gate: the field's canonical case sets, already staged.
+known_lists	lbd_known_recovery.tsv, lbd_known_cousins.tsv
+# The anchor list for the seed survey (the reverse flow) - declared
+# here when the PI rules it; empty until then.
+anchor_list	

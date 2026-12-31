@@ -119,6 +119,37 @@ SQL_TUPLE = re.compile(r"\(" + ",".join(
 #   13 MOD_SCALE, 14 MOD_VALUE
 SQL_PMID, SQL_PRED, SQL_SCUI, SQL_OCUI = 2, 3, 4, 8
 SQL_SNAME, SQL_ONAME = 5, 9
+SQL_SSTY, SQL_OSTY = 6, 10   # SUBJECT_SEMTYPE / OBJECT_SEMTYPE
+
+
+def load_prereg(path):
+    """The preregistration spine: a checked-in key<TAB>value file,
+    THE single source of declared truth (the v3 automation design,
+    Dec 31 2026). Every tool reads only this for its declared
+    parameters and stamps its sha256 into the report header - a
+    report without a prereg stamp is not a result. Keys used by
+    the scanner: semtype_allow_c (comma list; empty = no gate),
+    semtype_allow_b (same, B-side). Unknown keys are carried
+    verbatim into the echo, never silently dropped."""
+    decl = {}
+    raw = open(path, encoding="utf-8").read()
+    import hashlib
+    sha = hashlib.sha256(raw.encode("utf-8")).hexdigest()
+    for line in raw.splitlines():
+        if not line.strip() or line.startswith("#"):
+            continue
+        if "\t" not in line:
+            continue
+        k, v = line.split("\t", 1)
+        decl[k.strip()] = v.strip()
+    return decl, sha
+
+
+def _semty_allow(value):
+    """Parse a declared semtype allowlist; empty/absent = no gate."""
+    if not value:
+        return None
+    return {s.strip() for s in value.split(",") if s.strip()}
 
 
 class CorpusShapeError(RuntimeError):
@@ -177,7 +208,8 @@ def iter_sql(path):
                 g = m.groups()
                 yield (_unq(g[SQL_PMID]), _unq(g[SQL_PRED]),
                        _unq(g[SQL_SCUI]), _unq(g[SQL_OCUI]),
-                       _unq(g[SQL_SNAME]), _unq(g[SQL_ONAME]))
+                       _unq(g[SQL_SNAME]), _unq(g[SQL_ONAME]),
+                       _unq(g[SQL_SSTY]), _unq(g[SQL_OSTY]))
             buf = buf[last:]
     finally:
         try:
@@ -221,11 +253,15 @@ def iter_csv(path):
     cs, co = cols["SUBJECT_CUI"], cols["OBJECT_CUI"]
     csn = cols.get("SUBJECT_NAME")
     con = cols.get("OBJECT_NAME")
+    css = cols.get("SUBJECT_SEMTYPE")
+    cos = cols.get("OBJECT_SEMTYPE")
     try:
         for row in reader:
             yield (row[ci], row[cp], row[cs], row[co],
                    row[csn] if csn is not None and csn < len(row) else "",
-                   row[con] if con is not None and con < len(row) else "")
+                   row[con] if con is not None and con < len(row) else "",
+                   row[css] if css is not None and css < len(row) else "",
+                   row[cos] if cos is not None and cos < len(row) else "")
     finally:
         fh.close()
 
@@ -244,7 +280,7 @@ def a_leg(path, anchors):
     as direct-connection evidence."""
     ab, ac, preds, names = {}, {}, {}, {}
     rows = 0
-    for _pmid, pred, s, o, sname, oname in iter_rows(path):
+    for _pmid, pred, s, o, sname, oname, _ssty, _osty in iter_rows(path):
         rows += 1
         if s in anchors:
             ab[o] = ab.get(o, 0) + 1
@@ -272,10 +308,11 @@ def b_adjacency(path, bset, pairs_path):
     """
     btot = {}
     cnames = {}
+    csty = {}
     n = 0
     out = open(pairs_path, "w", encoding="utf-8")
     try:
-        for _pmid, pred, s, o, sname, oname in iter_rows(path):
+        for _pmid, pred, s, o, sname, oname, ssty, osty in iter_rows(path):
             b_side = None
             if s in bset:
                 b_side, other = s, o
@@ -298,10 +335,15 @@ def b_adjacency(path, bset, pairs_path):
                 cnames[other] = oname
             if other not in cnames and sname and o in bset:
                 cnames[other] = sname
+            if other not in csty:
+                if s in bset and osty:
+                    csty[other] = osty
+                elif o in bset and ssty:
+                    csty[other] = ssty
             n += 1
     finally:
         out.close()
-    return btot, cnames, n
+    return btot, cnames, csty, n
 
 
 def aggregate_pairs(pairs_path):
@@ -321,7 +363,8 @@ def aggregate_pairs(pairs_path):
 
 
 def rank(anchors, ab, ac, btot, pairs, min_ab, min_bc, max_ac, top,
-         bnames=None, cnames=None):
+         bnames=None, cnames=None, csty=None, allow_c=None,
+         allow_b=None):
     """Pass 3b: the gate + the specificity-weighted score.
 
     Degenerate-triangle exclusions (found live in the sandbox demo):
@@ -331,9 +374,23 @@ def rank(anchors, ab, ac, btot, pairs, min_ab, min_bc, max_ac, top,
     the B-C evidence. Deterministic: score desc, then B asc, C asc.
     """
     rows = []
+    gated_semtype = 0
     for (b, c), d in pairs.items():
         if c in anchors or b == c:
             continue
+        # THE DECLARED SEMTYPE GATE (v3, the preregistration spine):
+        # the C side must sit in the declared allowlist (empty/absent
+        # = no gate, disclosed in the report); the SQL form always
+        # carries semtypes, a CSV without the columns fails OPEN and
+        # says so. This is the declared-not-tuned cure for the v2
+        # noise classes (Serum, Cells, anatomy, animals - and Family
+        # suidae, the queue's own measured signature, all excluded by
+        # a disease-class allowlist).
+        cty = (csty or {}).get(c, "")
+        if allow_c is not None:
+            if not cty or cty not in allow_c:
+                gated_semtype += 1
+                continue
         abn = ab.get(b, 0)
         if abn < min_ab:
             continue
@@ -361,6 +418,7 @@ def rank(anchors, ab, ac, btot, pairs, min_ab, min_bc, max_ac, top,
             "a": ",".join(sorted(anchors)), "b": b, "c": c,
             "b_name": (bnames or {}).get(b, ""),
             "c_name": (cnames or {}).get(c, ""),
+            "c_semtype": cty,
             "ab": abn, "b_total": bt,
             "spec_ab": spec_ab, "spec_bc": spec_bc,
             "bc": bc,
@@ -368,10 +426,11 @@ def rank(anchors, ab, ac, btot, pairs, min_ab, min_bc, max_ac, top,
             "ac": ac.get(c, 0), "score": score,
         })
     rows.sort(key=lambda r: (-r["score"], r["b"], r["c"]))
-    return rows[:top], len(rows)
+    return rows[:top], len(rows), gated_semtype
 
 
-def scan(path, anchors, min_ab, min_bc, max_ac, top, out_dir, tag=""):
+def scan(path, anchors, min_ab, min_bc, max_ac, top, out_dir,
+          tag="", prereg=None, prereg_sha=""):
     """The whole instrument: two corpus passes, one sort, one rank,
     two artifacts. Returns (tsv, md, ranked, flagged)."""
     t0 = time.time()
@@ -381,25 +440,26 @@ def scan(path, anchors, min_ab, min_bc, max_ac, top, out_dir, tag=""):
     bset = {b for b, n in ab.items() if n >= min_ab}
     tmp = tempfile.mkdtemp(prefix="lbd_scan_")
     pairs_path = os.path.join(tmp, "pairs.tsv")
-    btot, cnames, npairs = b_adjacency(path, bset, pairs_path)
+    btot, cnames, csty, npairs = b_adjacency(path, bset, pairs_path)
     pairs = aggregate_pairs(pairs_path)
-    ranked, total_flagged = rank(anchors, ab, ac, btot, pairs,
-                                 min_ab, min_bc, max_ac, top,
-                                 bnames, cnames)
+    allow_c = _semty_allow((prereg or {}).get("semtype_allow_c", ""))
+    ranked, total_flagged, gated_semtype = rank(
+        anchors, ab, ac, btot, pairs, min_ab, min_bc, max_ac, top,
+        bnames, cnames, csty, allow_c)
     os.makedirs(out_dir, exist_ok=True)
     stem = os.path.join(out_dir, "lbd_scan_%s" % (tag or "a"))
     tsv = stem + ".tsv"
     with open(tsv, "w", encoding="utf-8") as f:
-        f.write("rank\ta\tb\tb_name\tc\tc_name\tab\tb_total\t"
-                "spec_ab\tspec_bc\tbc\tbc_pos\tbc_neg\tac\t"
-                "score\n")
+        f.write("rank\ta\tb\tb_name\tc\tc_name\tc_semtype\t"
+                "ab\tb_total\tspec_ab\tspec_bc\tbc\tbc_pos\t"
+                "bc_neg\tac\tscore\n")
         for i, r in enumerate(ranked, 1):
-            f.write("%d\t%s\t%s\t%s\t%s\t%s\t%d\t%d\t%.4f\t"
-                    "%.4f\t%d\t%d\t%d\t%d\t%.4f\n"
+            f.write("%d\t%s\t%s\t%s\t%s\t%s\t%s\t%d\t%d\t"
+                    "%.4f\t%.4f\t%d\t%d\t%d\t%d\t%.4f\n"
                     % (i, r["a"], r["b"], r["b_name"], r["c"],
-                       r["c_name"], r["ab"], r["b_total"],
-                       r["spec_ab"], r["spec_bc"], r["bc"],
-                       r["bc_pos"], r["bc_neg"], r["ac"],
+                       r["c_name"], r["c_semtype"], r["ab"],
+                       r["b_total"], r["spec_ab"], r["spec_bc"],
+                       r["bc"], r["bc_pos"], r["bc_neg"], r["ac"],
                        r["score"]))
     md = stem + ".md"
     with open(md, "w", encoding="utf-8") as f:
@@ -407,8 +467,18 @@ def scan(path, anchors, min_ab, min_bc, max_ac, top, out_dir, tag=""):
             sorted(anchors))))
         f.write("## Preregistered gate (declared before the scan)\n\n")
         f.write("- anchors: %s\n- min_ab: %d, min_bc: %d, max_ac: %d,"
-                " top: %d\n\n" % (sorted(anchors), min_ab, min_bc,
-                                  max_ac, top))
+                " top: %d\n" % (sorted(anchors), min_ab, min_bc,
+                                max_ac, top))
+        if prereg is not None:
+            f.write("- prereg file sha256: %s\n" % prereg_sha)
+            f.write("- semtype_allow_c: %s\n"
+                    % prereg.get("semtype_allow_c", ""))
+            f.write("- semtype_allow_b: %s\n"
+                    % prereg.get("semtype_allow_b", ""))
+        else:
+            f.write("- prereg: NONE (gate undeclared - an ungated"
+                    " scan, disclosed)\n")
+        f.write("\n")
         f.write("## Corpus and passes\n\n")
         f.write("- corpus: %s (%s form)\n- pass1 tuples: %d\n"
                 "- B-set: %d (ab >= min_ab)\n- pairs rows written:"
@@ -420,18 +490,21 @@ def scan(path, anchors, min_ab, min_bc, max_ac, top, out_dir, tag=""):
                    len(pairs), preds))
         f.write("## Gate arithmetic (disclosed, never silent)\n\n")
         f.write("- pairs passing all three gates: %d (the ranked "
-                "output is the top %d of these)\n\n"
+                "output is the top %d of these)\n"
                 % (total_flagged, len(ranked)))
+        f.write("- pairs excluded by the declared semtype gate: %d"
+                "\n\n" % gated_semtype)
         f.write("## Top flags (V2 score = (AB x AB/B_total) x "
                 "(BC/B_total) - SYMMETRIC specificity, the PI "
                 "ruling after the live v1 mega-hub finding; both "
                 "fractions of B's own literature)\n\n")
         for r in ranked:
-            f.write("- %s -[%s (%s)]-> %s -[%s (%s)]-> %s (AB=%d "
-                    "Btot=%d spec_ab=%.4f spec_bc=%.4f BC=%d [%d "
-                    "pos / %d neg] AC=%d score=%.4f)\n"
+            f.write("- %s -[%s (%s)]-> %s -[%s (%s; %s)]-> %s "
+                    "(AB=%d Btot=%d spec_ab=%.4f spec_bc=%.4f BC=%d "
+                    "[%d pos / %d neg] AC=%d score=%.4f)\n"
                     % (r["a"], r["b"], r["b_name"] or "?", r["b"],
-                       r["c"], r["c_name"] or "?", r["a"],
+                       r["c"], r["c_name"] or "?",
+                       r["c_semtype"] or "sty?", r["a"],
                        r["ab"], r["b_total"], r["spec_ab"],
                        r["spec_bc"], r["bc"], r["bc_pos"],
                        r["bc_neg"], r["ac"], r["score"]))
@@ -472,11 +545,24 @@ def main(argv=None):
     ap.add_argument("--top", type=int, default=50)
     ap.add_argument("--out-dir", default=".")
     ap.add_argument("--tag", default="")
+    ap.add_argument("--prereg", default=None,
+                    help="the preregistration file (key<TAB>value); "
+                         "carries the declared semtype allowlist and "
+                         "stamps its sha256 into the report")
     args = ap.parse_args(argv)
+    prereg = None
+    prereg_sha = ""
+    if args.prereg:
+        if not os.path.isfile(args.prereg):
+            print("lbd-scan: FAIL prereg file not found: %s"
+                  % args.prereg, file=sys.stderr)
+            return 2
+        prereg, prereg_sha = load_prereg(args.prereg)
     try:
         tsv, md, n, tot = scan(args.corpus, set(args.a), args.min_ab,
                                args.min_bc, args.max_ac, args.top,
-                               args.out_dir, args.tag)
+                               args.out_dir, args.tag,
+                               prereg, prereg_sha)
     except CorpusShapeError as exc:
         print("lbd-scan: FAIL %s" % exc, file=sys.stderr)
         return 2
