@@ -540,13 +540,16 @@ def _probe_rows_v3():
     return rows
 
 
-def _prereg_file(tmpdir, allow_c):
+def _prereg_file(tmpdir, allow_c, phen="", popb=""):
     path = os.path.join(tmpdir, "lbd_prereg.tsv")
     with open(path, "w", encoding="utf-8") as f:
         f.write("# synthetic prereg for tests\n"
                 "measure\tsymmetric_specificity_v2\n"
                 "semtype_allow_c\t%s\n"
-                "semtype_allow_b\t\n" % allow_c)
+                "semtype_allow_b\t\n"
+                "semtype_phenotype_c\t%s\n"
+                "b_population\t%s\n"
+                % (allow_c, phen, popb))
     return path
 
 
@@ -567,9 +570,9 @@ def test_25_declared_semtype_gate_bites():
     _, rows = _tsv(tsv)
     cs = {r["c"] for r in rows}
     assert C_AMD in cs and C_MEMN in cs, cs       # dsyn passes
-    assert "C_CAVIA" not in cs, cs                # orgm excluded
-    assert "C_DIAPH" not in cs, cs                # spat excluded
-    assert "C_GENERIC_SIDE" not in cs, cs         # orgm excluded
+    assert "C_CAVIA" not in cs, cs                # orgm gated out
+    assert "C_DIAPH" not in cs, cs                # spat gated out
+    assert "C_GENERIC_SIDE" not in cs, cs         # orgm gated out
     with open(md, encoding="utf-8") as f:
         text = f.read()
     assert "prereg file sha256:" in text
@@ -676,6 +679,107 @@ def test_29_measure_check_reports_stringency():
     assert "top-k stringency" in text
     assert "k=  1:" in text
     assert "HONEST DISCLOSURES" in text
+
+
+# ---- v4: the three-channel split (the PI amendment ruling)
+# (entity = primary discovery; phenotype = finding/symptom
+# secondary; epi = population-B comorbidity; ungated = legacy)
+
+def _probe_rows_v4():
+    """The v3 probe corpus plus the three channel archetypes:
+    - Patients-class B (patn) bridging to a disease (the epi shape)
+    - a finding C (fndg) on a normal B (the phenotype shape)
+    - the entity shapes as before."""
+    rows = list(_probe_rows_v3())
+    # the anchor-side rows carry A as SUBJECT (the fixture-authoring
+    # slip: C_A0 never entered the B-set and both channel tests
+    # failed on their own fixture)
+    rows.extend([(A, "C_PATIENTS", "ASSOC", "dsyn", "patn")] * 12)
+    rows.extend([("C_PATIENTS", "C_CANCER", "ASSOC", "patn", "neop")]
+                * 20)
+    rows.extend([(B_COMP, "C_TREMOR", "PART_OF", "aapp", "fndg")] * 12)
+    return rows
+
+
+def test_30_patients_b_lands_in_epi_channel():
+    """The SemRep grammatical surface (B semtype patn): its disease
+    C's route to the EPI channel, never mixed into entity flags."""
+    import gzip
+    d = tempfile.mkdtemp()
+    gz = os.path.join(d, "v4a.sql.gz")
+    with gzip.open(gz, "wt", encoding="latin-1") as f:
+        f.write(_sql_dump(_probe_rows_v4()))
+    pr = _prereg_file(d, "dsyn,neop", phen="fndg,acab,sosy",
+                      popb="patn,popg,human")
+    out = os.path.join(d, "out")
+    tsv, md, n, tot = ls.scan(gz, {A}, 5, 5, 5, 10, out, "t30",
+                             *ls.load_prereg(pr))
+    _, rows = _tsv(tsv)
+    epi = [r for r in rows if r["channel"] == "epi"]
+    assert epi, rows
+    assert all(r["b"] == "C_PATIENTS" for r in epi), epi
+    assert any(r["c"] == "C_CANCER" for r in epi), epi
+    ent = [r for r in rows if r["channel"] == "entity"]
+    assert all(r["b"] != "C_PATIENTS" for r in ent), ent
+    with open(md, encoding="utf-8") as f:
+        text = f.read()
+    assert "channel: epi" in text and "channel: entity" in text
+    assert "b_population: patn,popg,human" in text
+
+
+def test_31_fndg_c_lands_in_phenotype_channel():
+    """A finding C (fndg) on a normal B routes to phenotype, its own
+    secondary ranking - kept per Kostoff's warning, never dropped."""
+    import gzip
+    d = tempfile.mkdtemp()
+    gz = os.path.join(d, "v4b.sql.gz")
+    with gzip.open(gz, "wt", encoding="latin-1") as f:
+        f.write(_sql_dump(_probe_rows_v4()))
+    pr = _prereg_file(d, "dsyn,neop", phen="fndg,acab,sosy",
+                      popb="patn,popg,human")
+    out = os.path.join(d, "out")
+    tsv, _, _, _ = ls.scan(gz, {A}, 5, 5, 5, 10, out, "t31",
+                           *ls.load_prereg(pr))
+    _, rows = _tsv(tsv)
+    phen = [r for r in rows if r["channel"] == "phenotype"]
+    assert any(r["c"] == "C_TREMOR" for r in phen), rows
+    assert all(int(r["rank"]) >= 1 for r in phen), phen  # TSV strings
+
+
+def test_32_entity_channel_keeps_the_discovery_flags():
+    """The primary list is unchanged by the split: AMD and MEMN stay
+    rank 1-2 of entity, exactly the v3 shape."""
+    import gzip
+    d = tempfile.mkdtemp()
+    gz = os.path.join(d, "v4c.sql.gz")
+    with gzip.open(gz, "wt", encoding="latin-1") as f:
+        f.write(_sql_dump(_probe_rows_v4()))
+    pr = _prereg_file(d, "dsyn,neop", phen="fndg,acab,sosy",
+                      popb="patn,popg,human")
+    out = os.path.join(d, "out")
+    tsv, _, _, _ = ls.scan(gz, {A}, 5, 5, 5, 10, out, "t32",
+                           *ls.load_prereg(pr))
+    _, rows = _tsv(tsv)
+    ent = [r for r in rows if r["channel"] == "entity"]
+    assert [(r["b"], r["c"]) for r in ent][:2] == [(B_RITUX, C_MEMN),
+                                                  (B_COMP, C_AMD)], ent
+
+
+def test_33_ungated_legacy_channel_without_prereg():
+    """No prereg = the single ungated legacy channel (channel ""),
+    back-compat with every v1-v3 scan - the split NEVER applies
+    silently."""
+    import gzip
+    d = tempfile.mkdtemp()
+    gz = os.path.join(d, "v4d.sql.gz")
+    with gzip.open(gz, "wt", encoding="latin-1") as f:
+        f.write(_sql_dump(_probe_rows_v4()))
+    out = os.path.join(d, "out")
+    tsv, md, _, _ = ls.scan(gz, {A}, 5, 5, 5, 10, out, "t33")
+    _, rows = _tsv(tsv)
+    assert all(r["channel"] == "" for r in rows), rows
+    with open(md, encoding="utf-8") as f:
+        assert "ungated" in f.read()
 
 
 def main():

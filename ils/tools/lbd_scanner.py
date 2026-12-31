@@ -278,23 +278,27 @@ def a_leg(path, anchors):
     census, tuple count). Direction-agnostic: every row with A on
     either side counts the other side once as B candidate and once
     as direct-connection evidence."""
-    ab, ac, preds, names = {}, {}, {}, {}
+    ab, ac, preds, names, bsty = {}, {}, {}, {}, {}
     rows = 0
-    for _pmid, pred, s, o, sname, oname, _ssty, _osty in iter_rows(path):
+    for _pmid, pred, s, o, sname, oname, ssty, osty in iter_rows(path):
         rows += 1
         if s in anchors:
             ab[o] = ab.get(o, 0) + 1
             ac[o] = ac.get(o, 0) + 1
             if o not in names and oname:
                 names[o] = oname
+            if o not in bsty and osty:
+                bsty[o] = osty
         if o in anchors:
             ab[s] = ab.get(s, 0) + 1
             ac[s] = ac.get(s, 0) + 1
             if s not in names and sname:
                 names[s] = sname
+            if s not in bsty and ssty:
+                bsty[s] = ssty
         p = _polarity(pred)
         preds[p] = preds.get(p, 0) + 1
-    return ab, ac, preds, names, rows
+    return ab, ac, preds, names, bsty, rows
 
 
 def b_adjacency(path, bset, pairs_path):
@@ -363,9 +367,31 @@ def aggregate_pairs(pairs_path):
 
 
 def rank(anchors, ab, ac, btot, pairs, min_ab, min_bc, max_ac, top,
-         bnames=None, cnames=None, csty=None, allow_c=None,
-         allow_b=None):
+         bnames=None, cnames=None, csty=None, bsty=None,
+         allow_c=None, phen_c=None, pop_b=None):
     """Pass 3b: the gate + the specificity-weighted score.
+
+    THE THREE-CHANNEL SPLIT (v4, the PI amendment ruling, Dec 31
+    2026, literature-grounded): Arrowsmith's stop list and
+    Smalheiser's "all existing LBD strategies restrict the number or
+    type of B-terms" license the B-side population split; the OGMS
+    entity-vs-evidence distinction licenses the C-side split. The
+    channels, from the prereg keys:
+
+      entity      C in semtype_allow_c (disease entities), B not a
+                  declared population class - THE PRIMARY DISCOVERY
+                  LIST (the v3 top-5 shape)
+      phenotype   C in semtype_phenotype_c (findings/symptoms -
+                  evidence-for-entity, kept as their own secondary
+                  list per Kostoff's rare-concept warning, never
+                  dropped)
+      epi         B in b_population (Patients/patn, Population
+                  Group/popg, ... the SemRep grammatical surface -
+                  comorbidity epidemiology, its own disclosed
+                  channel, never mixed into mechanism flags)
+
+    No prereg = the single ungated legacy channel ("" channel),
+    disclosed. Each channel ranks independently, top-N per channel.
 
     Degenerate-triangle exclusions (found live in the sandbox demo):
     an anchor is NEVER a candidate C, and b == c self-pairs never
@@ -373,22 +399,31 @@ def rank(anchors, ab, ac, btot, pairs, min_ab, min_bc, max_ac, top,
     how SELECTIVE the B is for A (the load-bearing weighting), times
     the B-C evidence. Deterministic: score desc, then B asc, C asc.
     """
-    rows = []
+    chans = {"": [], "entity": [], "phenotype": [], "epi": []}
     gated_semtype = 0
     for (b, c), d in pairs.items():
         if c in anchors or b == c:
             continue
-        # THE DECLARED SEMTYPE GATE (v3, the preregistration spine):
-        # the C side must sit in the declared allowlist (empty/absent
-        # = no gate, disclosed in the report); the SQL form always
-        # carries semtypes, a CSV without the columns fails OPEN and
-        # says so. This is the declared-not-tuned cure for the v2
-        # noise classes (Serum, Cells, anatomy, animals - and Family
-        # suidae, the queue's own measured signature, all excluded by
-        # a disease-class allowlist).
         cty = (csty or {}).get(c, "")
-        if allow_c is not None:
-            if not cty or cty not in allow_c:
+        bty = (bsty or {}).get(b, "")
+        # THE THREE-CHANNEL ASSIGNMENT (the PI amendment ruling):
+        # ungated (no prereg) = the single legacy "" channel;
+        # declared = entity / phenotype / epi per the prereg keys.
+        if allow_c is None:
+            channel = ""
+        else:
+            if bty and pop_b and bty in pop_b:
+                if cty and (cty in allow_c
+                            or (phen_c and cty in phen_c)):
+                    channel = "epi"
+                else:
+                    gated_semtype += 1
+                    continue
+            elif cty and cty in allow_c:
+                channel = "entity"
+            elif phen_c and cty and cty in phen_c:
+                channel = "phenotype"
+            else:
                 gated_semtype += 1
                 continue
         abn = ab.get(b, 0)
@@ -414,19 +449,28 @@ def rank(anchors, ab, ac, btot, pairs, min_ab, min_bc, max_ac, top,
         # lets a specific B's real focus rise. The probe quartet was
         # displaced in v1's top-50; this is the recorded cure.
         score = (abn * spec_ab) * spec_bc
-        rows.append({
+        chans[channel].append({
+            "channel": channel,
             "a": ",".join(sorted(anchors)), "b": b, "c": c,
             "b_name": (bnames or {}).get(b, ""),
             "c_name": (cnames or {}).get(c, ""),
-            "c_semtype": cty,
+            "c_semtype": cty, "b_semtype": bty,
             "ab": abn, "b_total": bt,
             "spec_ab": spec_ab, "spec_bc": spec_bc,
             "bc": bc,
             "bc_pos": d["POS"], "bc_neg": d["NEG"],
             "ac": ac.get(c, 0), "score": score,
         })
-    rows.sort(key=lambda r: (-r["score"], r["b"], r["c"]))
-    return rows[:top], len(rows), gated_semtype
+    ranked = []
+    total_flagged = 0
+    for ch in ("", "entity", "phenotype", "epi"):
+        rows = chans[ch]
+        total_flagged += len(rows)
+        rows.sort(key=lambda r: (-r["score"], r["b"], r["c"]))
+        for i, r in enumerate(rows[:top], 1):
+            r["rank"] = i
+            ranked.append(r)
+    return ranked, total_flagged, gated_semtype
 
 
 def scan(path, anchors, min_ab, min_bc, max_ac, top, out_dir,
@@ -436,27 +480,32 @@ def scan(path, anchors, min_ab, min_bc, max_ac, top, out_dir,
     t0 = time.time()
     if not os.path.isfile(path):
         raise CorpusShapeError("corpus not found: %s" % path)
-    ab, ac, preds, bnames, rows1 = a_leg(path, anchors)
+    ab, ac, preds, bnames, bsty, rows1 = a_leg(path, anchors)
     bset = {b for b, n in ab.items() if n >= min_ab}
     tmp = tempfile.mkdtemp(prefix="lbd_scan_")
     pairs_path = os.path.join(tmp, "pairs.tsv")
     btot, cnames, csty, npairs = b_adjacency(path, bset, pairs_path)
     pairs = aggregate_pairs(pairs_path)
     allow_c = _semty_allow((prereg or {}).get("semtype_allow_c", ""))
+    phen_c = _semty_allow((prereg or {}).get("semtype_phenotype_c",
+                                             ""))
+    pop_b = _semty_allow((prereg or {}).get("b_population", ""))
     ranked, total_flagged, gated_semtype = rank(
         anchors, ab, ac, btot, pairs, min_ab, min_bc, max_ac, top,
-        bnames, cnames, csty, allow_c)
+        bnames, cnames, csty, bsty, allow_c, phen_c, pop_b)
     os.makedirs(out_dir, exist_ok=True)
     stem = os.path.join(out_dir, "lbd_scan_%s" % (tag or "a"))
     tsv = stem + ".tsv"
     with open(tsv, "w", encoding="utf-8") as f:
-        f.write("rank\ta\tb\tb_name\tc\tc_name\tc_semtype\t"
-                "ab\tb_total\tspec_ab\tspec_bc\tbc\tbc_pos\t"
-                "bc_neg\tac\tscore\n")
-        for i, r in enumerate(ranked, 1):
-            f.write("%d\t%s\t%s\t%s\t%s\t%s\t%s\t%d\t%d\t"
-                    "%.4f\t%.4f\t%d\t%d\t%d\t%d\t%.4f\n"
-                    % (i, r["a"], r["b"], r["b_name"], r["c"],
+        f.write("channel\trank\ta\tb\tb_name\tb_semtype\tc\t"
+                "c_name\tc_semtype\tab\tb_total\tspec_ab\t"
+                "spec_bc\tbc\tbc_pos\tbc_neg\tac\tscore\n")
+        for r in ranked:
+            f.write("%s\t%d\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t"
+                    "%d\t%d\t%.4f\t%.4f\t%d\t%d\t%d\t%d\t"
+                    "%.4f\n"
+                    % (r["channel"], r["rank"], r["a"], r["b"],
+                       r["b_name"], r["b_semtype"], r["c"],
                        r["c_name"], r["c_semtype"], r["ab"],
                        r["b_total"], r["spec_ab"], r["spec_bc"],
                        r["bc"], r["bc_pos"], r["bc_neg"], r["ac"],
@@ -475,6 +524,10 @@ def scan(path, anchors, min_ab, min_bc, max_ac, top, out_dir,
                     % prereg.get("semtype_allow_c", ""))
             f.write("- semtype_allow_b: %s\n"
                     % prereg.get("semtype_allow_b", ""))
+            f.write("- semtype_phenotype_c: %s\n"
+                    % prereg.get("semtype_phenotype_c", ""))
+            f.write("- b_population: %s\n"
+                    % prereg.get("b_population", ""))
         else:
             f.write("- prereg: NONE (gate undeclared - an ungated"
                     " scan, disclosed)\n")
@@ -492,13 +545,32 @@ def scan(path, anchors, min_ab, min_bc, max_ac, top, out_dir,
         f.write("- pairs passing all three gates: %d (the ranked "
                 "output is the top %d of these)\n"
                 % (total_flagged, len(ranked)))
-        f.write("- pairs excluded by the declared semtype gate: %d"
-                "\n\n" % gated_semtype)
+        f.write("- pairs excluded by the declared semtype gate: %d\n"
+                % gated_semtype)
+        bych = {}
+        for r in ranked:
+            bych[r["channel"]] = r["rank"]
+        f.write("- channels ranked (top %d each): %s\n\n"
+                % (top, ", ".join("%s(top %d)" % (ch or "ungated",
+                                                  bych.get(ch, 0))
+                                  for ch in ("", "entity",
+                                             "phenotype", "epi")
+                                  if (ch == "" and bych.get(ch, 0))
+                                  or (ch != "" and bych.get(ch, 0)))))
         f.write("## Top flags (V2 score = (AB x AB/B_total) x "
                 "(BC/B_total) - SYMMETRIC specificity, the PI "
                 "ruling after the live v1 mega-hub finding; both "
-                "fractions of B's own literature)\n\n")
+                "fractions of B's own literature; THE THREE-CHANNEL "
+                "SPLIT per the v4 amendment ruling: entity = primary "
+                "discovery, phenotype = finding/symptom secondary, "
+                "epi = population-B comorbidity)\n\n")
+        last_ch = None
         for r in ranked:
+            if r["channel"] != last_ch:
+                last_ch = r["channel"]
+                f.write("### channel: %s\n\n"
+                        % (last_ch or "ungated (single legacy "
+                                       "channel - no prereg)"))
             f.write("- %s -[%s (%s)]-> %s -[%s (%s; %s)]-> %s "
                     "(AB=%d Btot=%d spec_ab=%.4f spec_bc=%.4f BC=%d "
                     "[%d pos / %d neg] AC=%d score=%.4f)\n"
