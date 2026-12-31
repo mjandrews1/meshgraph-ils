@@ -1,0 +1,325 @@
+"""lbd_scanner tests (queue 13f) - the fake-pytest harness over the
+REAL tool, against a synthetic SemMedDB-shaped corpus that encodes the
+13c probe structure plus the two traps the instrument exists to catch.
+
+THE FIXTURE IS THE PROOF SHAPE (read it as the probe list):
+  A  = C0026896 (myasthenia gravis)
+  B1 = C_COMP   (complement)      -> C_AMD   (the textbook shape)
+  B2 = C_RITUX  (rituximab)       -> C_MEMN  (the Raynaud shape)
+  B3 = C_FQ     (fluoroquinolone) -> C_AORTA (the NEG_-polarity
+                                           hazard shape)
+  TRAP 1 (popularity floor): C_GENERIC, a huge-corpus generic B with
+    A-evidence - must DEMOTE via spec, never outrank the specific
+    B's (the load-bearing weighting).
+  TRAP 2 (non-gap): C_THYM -> C_MYOC with A-C evidence OVER the gate
+    (the thymoma-myocarditis shape) - must be EXCLUDED by the
+    separation gate, never flagged.
+"""
+
+import os
+import sys
+import tempfile
+
+REPO_ROOT = os.path.dirname(
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+TOOLS_PATH = os.path.join(REPO_ROOT, "ils", "tools")
+sys.path.insert(0, TOOLS_PATH)
+
+import lbd_scanner as ls  # noqa: E402
+
+RESULTS = {"pass": 0, "fail": 0}
+
+A = "C0026896"
+B_COMP = "C_COMPLEMENT"
+C_AMD = "C_AMD"
+B_RITUX = "C_RITUXIMAB"
+C_MEMN = "C_MEMBRANOUS"
+B_FQ = "C_FLUOROQUINOLONE"
+C_AORTA = "C_AORTA"
+B_GENERIC = "C_GENERIC"
+C_GENERIC_SIDE = "C_GENERIC_C"
+B_THYM = "C_THYMOMA"
+C_MYOC = "C_MYOCARDITIS"
+
+HEADER = ("PMID,SENT_ID,PREDICATE,SUBJECT_CUI,SUBJECT_NAME,"
+          "SUBJECT_SEMTYPE,GENERATOR_ID,SUBJECT_NOVELTY,"
+          "OBJECT_CUI,OBJECT_NAME,OBJECT_SEMTYPE,OBJECT_NOVELTY\n")
+
+
+def _row(i, subj, obj, pred):
+    return ('%d,0,%s,%s,"S %s",aabb,GN,0,%s,"O %s",ccdd,0\n'
+            % (i, pred, subj, subj, obj, obj))
+
+
+def _corpus():
+    """Build the synthetic predications corpus; returns its text."""
+    rows = [HEADER]
+    n = [0]
+
+    def add(subj, obj, pred, count=1):
+        for _ in range(count):
+            n[0] += 1
+            rows.append(_row(n[0], subj, obj, pred))
+
+    # --- the Swanson shapes (A-B strong, B-C strong, A-C weak)
+    add(A, B_COMP, "PROCESS_OF", 12)            # AB=12
+    add(B_COMP, C_AMD, "PART_OF", 15)           # BC=15, AC=0
+    add(A, B_RITUX, "TREATS", 14)               # AB=14
+    add(B_RITUX, C_MEMN, "TREATS", 11)          # BC=11, AC=0
+    add(A, B_FQ, "NEG_TREATS", 9)               # AB=9 NEG side
+    add(B_FQ, C_AORTA, "NEG_TREATS", 16)        # BC=16 NEG, AC=0
+    # --- TRAP 1: the generic B (floor) - A-evidence present but the
+    # B's corpus total dwarfs it: spec ~ 12/2000, far under B_COMP's
+    # spec ~ 12/16
+    add(A, B_GENERIC, "ASSOCIATED_WITH", 12)    # AB=12
+    add(B_GENERIC, C_GENERIC_SIDE, "ASSOCIATED_WITH", 18)  # BC=18
+    add(B_GENERIC, "C_NOISE_%d", "ASSOCIATED_WITH", 0)  # (no-op line)
+    for i in range(200):
+        add(B_GENERIC, "C_FLOOR%d" % i, "ASSOCIATED_WITH", 10)
+    # --- TRAP 2: the non-gap - A-C evidence OVER the gate
+    add(A, B_THYM, "ASSOCIATED_WITH", 20)       # AB=20
+    add(B_THYM, C_MYOC, "ASSOCIATED_WITH", 12)  # BC=12
+    add(A, C_MYOC, "ASSOCIATED_WITH", 30)       # AC=30 >> max_ac
+    # --- direct A-C rows for the flagged C's, UNDER the gate (the
+    # separation is weak, not zero - honest)
+    add(A, C_AMD, "ASSOCIATED_WITH", 2)          # AC=2 <= 5
+    return "".join(rows)
+
+
+_CORPUS_PATH = None
+
+
+def _corpus_path():
+    global _CORPUS_PATH
+    if _CORPUS_PATH is None:
+        d = tempfile.mkdtemp(prefix="lbd_scan_test_")
+        _CORPUS_PATH = os.path.join(d, "pred.csv")
+        with open(_CORPUS_PATH, "w", encoding="utf-8") as f:
+            f.write(_corpus())
+    return _CORPUS_PATH
+
+
+def _scan(tag, **over):
+    kw = {"min_ab": 5, "min_bc": 5, "max_ac": 5, "top": 20}
+    kw.update(over)
+    out = tempfile.mkdtemp(prefix="lbd_out_")
+    return ls.scan(_corpus_path(), {A}, kw["min_ab"], kw["min_bc"],
+                   kw["max_ac"], kw["top"], out, tag)
+
+
+def _tsv(tsv_path):
+    with open(tsv_path, encoding="utf-8") as f:
+        head = f.readline().rstrip("\n").split("\t")
+        return head, [dict(zip(head, r.rstrip("\n").split("\t")))
+                      for r in f if r.strip()]
+
+
+# ---- the gate (fail loud, never guessed positions)
+
+def test_01_corpus_shape_gate_bites():
+    d = tempfile.mkdtemp()
+    bad = os.path.join(d, "bad.csv")
+    with open(bad, "w", encoding="utf-8") as f:
+        f.write("PMID,WRONG,HEADER\n1,2,3\n")
+    try:
+        ls.a_leg(bad, {A})
+        raise AssertionError("the shape gate did not bite")
+    except ls.CorpusShapeError as exc:
+        assert "SUBJECT_CUI" in str(exc), exc
+
+
+def test_02_missing_corpus_loud():
+    try:
+        ls.scan("/nonexistent/pred.csv", {A}, 5, 5, 5, 10,
+                tempfile.mkdtemp())
+        raise AssertionError("absent corpus did not fail loud")
+    except ls.CorpusShapeError:
+        pass
+
+
+def test_03_empty_corpus_loud():
+    d = tempfile.mkdtemp()
+    empty = os.path.join(d, "empty.csv")
+    with open(empty, "w", encoding="utf-8") as f:
+        f.write("")
+    try:
+        ls.a_leg(empty, {A})
+        raise AssertionError("empty corpus did not fail loud")
+    except ls.CorpusShapeError:
+        pass
+
+
+# ---- the instrument (the three probe shapes)
+
+def test_04_complement_amd_flagged():
+    tsv, _, n, _ = _scan("t4")
+    head, rows = _tsv(tsv)
+    assert any(r["b"] == B_COMP and r["c"] == C_AMD for r in rows), rows
+
+
+def test_05_rituximab_membranous_flagged():
+    tsv, _, _, _ = _scan("t5")
+    _, rows = _tsv(tsv)
+    assert any(r["b"] == B_RITUX and r["c"] == C_MEMN for r in rows)
+
+
+def test_06_fq_aorta_flagged_with_neg_polarity():
+    tsv, _, _, _ = _scan("t6")
+    _, rows = _tsv(tsv)
+    hit = [r for r in rows if r["b"] == B_FQ and r["c"] == C_AORTA]
+    assert hit, rows
+    assert int(hit[0]["bc_neg"]) == 16, hit  # polarity rides verbatim
+    assert int(hit[0]["bc_pos"]) == 0
+
+
+def test_07_separation_gate_counts_direct_ac():
+    tsv, _, _, _ = _scan("t7")
+    _, rows = _tsv(tsv)
+    amd = [r for r in rows if r["c"] == C_AMD][0]
+    assert int(amd["ac"]) == 2, amd  # the direct rows are counted
+
+
+# ---- the traps (the instrument's whole point)
+
+def test_08_popularity_floor_demoted():
+    """The generic B must NOT outrank the specific B's despite equal
+    A-evidence and even better B-C evidence: spec = AB/B_total."""
+    tsv, _, _, _ = _scan("t8")
+    _, rows = _tsv(tsv)
+    comp = [r for r in rows if r["b"] == B_COMP and r["c"] == C_AMD][0]
+    gen = [r for r in rows if r["b"] == B_GENERIC
+           and r["c"] == C_GENERIC_SIDE]
+    assert gen, ("the floor pair should still PASS the gate (its "
+                 "evidence is real); the DEMOTION is in the score")
+    assert float(gen[0]["score"]) < float(comp["score"]), (
+        "the generic B outranked a specific B - the load-bearing"
+        " weighting failed")
+    assert float(gen[0]["spec"]) < 0.01, gen[0]
+    # B_COMP's own A-rows count in its corpus total (AB=12 of
+    # b_total=27: the A-rows plus the 15 B-C rows), so spec=0.44 -
+    # still an order of magnitude above the generic's 0.006
+    assert 0.4 <= float(comp["spec"]) < 0.5, comp
+
+
+def test_09_non_gap_excluded_by_separation():
+    """A-C evidence over the gate = NOT a Swanson shape; must never
+    be flagged (the thymoma-myocarditis shape)."""
+    tsv, _, _, _ = _scan("t9")
+    _, rows = _tsv(tsv)
+    assert not any(r["c"] == C_MYOC for r in rows), (
+        "a non-gap (AC=30 >> max_ac=5) was flagged")
+
+
+def test_10_thresholds_gate_the_scan():
+    tsv, _, _, _ = _scan("t10", min_ab=15)
+    _, rows = _tsv(tsv)
+    # FQ (AB=9) and complement (AB=12) fall below min_ab=15; only
+    # rituximab (14) also falls; thymoma (20) survives but its C is
+    # gated by AC. Expect zero or near-zero flags - honest empties.
+    for r in rows:
+        assert int(r["ab"]) >= 15, r
+
+
+def test_11_max_ac_zero_still_flags_the_textbook_shape():
+    """A tighter gate (max_ac=0) must drop AMD (AC=2) but keep
+    membranous (AC=0)."""
+    tsv, _, _, _ = _scan("t11", max_ac=0)
+    _, rows = _tsv(tsv)
+    assert not any(r["c"] == C_AMD for r in rows)
+    assert any(r["c"] == C_MEMN for r in rows)
+
+
+# ---- the artifacts and their honesty
+
+def test_12_report_carries_preregistered_gate():
+    _, md, _, _ = _scan("t12")
+    with open(md, encoding="utf-8") as f:
+        text = f.read()
+    assert "Preregistered gate" in text
+    assert "min_ab: 5, min_bc: 5, max_ac: 5, top: 20" in text
+    assert "Gate arithmetic" in text
+    assert "Honest disclosures" in text
+    assert "predication-level" in text
+
+
+def test_13_determinism_same_scan_same_output():
+    tsv1, _, _, _ = _scan("t13a")
+    tsv2, _, _, _ = _scan("t13b")
+    with open(tsv1, encoding="utf-8") as f:
+        a = f.read()
+    with open(tsv2, encoding="utf-8") as f:
+        b = f.read()
+    # the a-tag differs inside the rows; compare the non-a columns
+    a = "\n".join(l.split("\t", 1)[1] for l in a.splitlines())
+    b = "\n".join(l.split("\t", 1)[1] for l in b.splitlines())
+    assert a == b, "two identical scans ranked differently"
+
+
+def test_14_top_cap_holds():
+    tsv, _, _, _ = _scan("t14", top=2)
+    _, rows = _tsv(tsv)
+    assert len(rows) == 2
+
+
+def test_15_empty_anchor_honest_empty():
+    """An anchor absent from the corpus is an honest-empty report,
+    never an error and never an invented flag."""
+    out = tempfile.mkdtemp()
+    tsv, md, n, tot = ls.scan(_corpus_path(), {"C_NO_SUCH_A"}, 5, 5,
+                              5, 10, out, "t15")
+    assert n == 0 and tot == 0
+    _, rows = _tsv(tsv)
+    assert rows == []
+    with open(md, encoding="utf-8") as f:
+        assert "honest empty" in f.read()
+
+
+def test_16_polarity_census_in_report():
+    _, md, _, _ = _scan("t16")
+    with open(md, encoding="utf-8") as f:
+        text = f.read()
+    assert "'NEG':" in text and "'POS':" in text
+
+
+def test_17_anchor_never_a_candidate_c():
+    """THE DEGENERATE TRIANGLE (found live in the sandbox demo): a
+    direct-A concept (myocarditis, AC=30) enters the B-set, and its
+    pairs BACK TO A would pass every gate (ac[A] reads 0) and top
+    the ranking as A-B-A - never a Swanson shape. The anchor must
+    never appear as C, and no triangle row may flag."""
+    tsv, _, n, tot = _scan("t17")
+    _, rows = _tsv(tsv)
+    for r in rows:
+        assert r["c"] != A, ("the anchor flagged as its own C: %r" % r)
+        assert r["b"] != r["c"], ("a self-pair flagged: %r" % r)
+
+
+def test_18_the_real_flags_top_after_the_triangle_fix():
+    """Post-fix, the ranked output is the real Swanson shapes in
+    score order, with the floor trap demoted at the bottom."""
+    tsv, _, _, _ = _scan("t18", top=10)
+    _, rows = _tsv(tsv)
+    order = [(r["b"], r["c"]) for r in rows]
+    assert order[0] == (B_RITUX, C_MEMN), order
+    assert order[1] == (B_COMP, C_AMD), order
+    assert (B_FQ, C_AORTA) in order[:4], order
+    assert order[-1][0] == B_GENERIC, order  # the floor sits last
+
+
+def main():
+    for name, fn in sorted(globals().items()):
+        if name.startswith("test_") and callable(fn):
+            try:
+                fn()
+                RESULTS["pass"] += 1
+                print("PASS %s" % name)
+            except AssertionError as exc:
+                RESULTS["fail"] += 1
+                print("FAIL %s: %s" % (name, exc))
+    print("\n%d passed, %d failed"
+          % (RESULTS["pass"], RESULTS["fail"]))
+    return 1 if RESULTS["fail"] else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
