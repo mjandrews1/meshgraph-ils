@@ -317,7 +317,8 @@ def test_21_empty_result_suppresses_graph_and_json():
     assert "Graph view" not in html, "no window to draw"
     assert "/opac/search?" not in html, "no data face to offer"
     _, html2 = _ui("/ui/search?q=gout")
-    assert "Graph view" in html2 and "JSON" in html2
+    assert "Graph view" in html2
+    assert "JSON" not in html2, "the JSON links are gone from the patron face"
 
 
 def test_22_window_relations_unit():

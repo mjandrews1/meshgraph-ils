@@ -92,9 +92,7 @@ def _page(title, body, active=""):
             "<main>%s</main>\n"
             "<footer>MeshGraph ILS &middot; a MeSH-grounded knowledge graph "
             "serving PubMed, CatLine/SerLine MARC records, preprints, "
-            "trials, chemicals and drug products &middot; "
-            "the <a href=\"/opac/about\">machine face</a> "
-            "is this server's JSON API</footer>\n"
+            "trials, chemicals and drug products</footer>\n"
             "</body>\n</html>\n"
             % (_esc(title), htmx, nav, body))
 
@@ -161,16 +159,6 @@ def home():
         "loader slice lands. The MeSH tree and facets remain the "
         "precision instruments for navigation.</p>\n"
         '<p><a href="/ui/about">About</a> - sources and currency</p>\n'
-        "</section>\n"
-        "<section>\n<h2>For machines</h2>\n"
-        "<p>Every page here has a JSON counterpart on the same server: "
-        '<code>/opac/mesh/&lt;dui&gt;</code>, '
-        '<code>/opac/tree/&lt;tn&gt;</code>, '
-        '<code>/opac/facet/&lt;dui&gt;</code>, '
-        '<code>/opac/citation/&lt;id&gt;</code>, '
-        '<code>/opac/abstract/&lt;id&gt;</code>, '
-        '<code>/opac/serial/&lt;form&gt;</code>, '
-        '<code>/opac/about</code>. GET only.</p>\n'
         "</section>\n")
     return 200, _page("MeshGraph ILS", body)
 
@@ -199,7 +187,6 @@ def about_page():
         '<table class="about">\n<tr><th>Source</th><th>Cadence</th>'
         "<th>Last successful refresh</th></tr>\n%s\n</table>\n"
         "</section>\n"
-        '<p>The JSON face: <a href="/opac/about">/opac/about</a></p>\n'
         % (_esc(obj.get("acknowledgment", "")),
            _esc(obj.get("notice", "")), "".join(rows)))
     return 200, _page("About", body, active="about")
@@ -233,13 +220,12 @@ def mesh_page(dui, qs_version=""):
     body = (
         '<p class="crumb"><a href="/">Home</a> / descriptor</p>\n'
         "<h1>%s</h1>\n"
-        '<p class="meta">DUI %s &middot; MeSH %s &middot; '
-        '<a href="/opac/mesh/%s">JSON</a></p>\n'
+        '<p class="meta">DUI %s &middot; MeSH %s</p>\n'
         "<section>\n<h2>Tree numbers</h2>\n<ul class=\"trees\">\n%s</ul>\n"
         "</section>\n"
         "<section>\n<h2>Recent works</h2>\n%s\n%s\n</section>\n"
         % (_esc(head.get("term", "")), _esc(dui), _esc(version),
-           _esc(dui), trees, cards, facet_line))
+           trees, cards, facet_line))
     return 200, _page(head.get("term", dui), body)
 
 
@@ -272,12 +258,11 @@ def tree_page(tnum, qs_version=""):
     body = (
         "%s"
         "<h1>%s</h1>\n"
-        '<p class="meta">subtree of %s &middot; MeSH %s &middot; '
-        '<a href="/opac/tree/%s">JSON</a></p>\n'
+        '<p class="meta">subtree of %s &middot; MeSH %s</p>\n'
         "<table class=\"listing\">\n<tr><th>Tree number</th>"
         "<th>Descriptor</th></tr>\n%s</table>\n"
         % (up, _esc(obj.get("root", tnum)), _esc(tnum),
-           _esc(obj.get("version", "")), _esc(tnum), listing))
+           _esc(obj.get("version", "")), listing))
     return 200, _page("Tree %s" % tnum, body)
 
 
@@ -328,10 +313,7 @@ def facet_page(dui, status, qual):
         '<p class="crumb"><a href="/">Home</a> / '
         '<a href="/ui/mesh/%s">descriptor %s</a> / facet</p>\n'
         "<h1>Facet: %s</h1>\n%s\n%s\n"
-        '<p class="more"><a href="/opac/facet/%s?status=%s&amp;qual=%s">'
-        "JSON</a></p>\n"
-        % (_esc(dui), _esc(dui), _esc(dui), controls, section,
-           _esc(dui), _esc(status), q))
+        % (_esc(dui), _esc(dui), _esc(dui), controls, section))
     return st, _page("Facet %s" % dui, body)
 
 
@@ -387,7 +369,6 @@ def citation_page(work_id, meshsort=""):
         "<section>\n<h2>Outbound links</h2>\n<p>%s</p>\n</section>\n"
         "<section>\n<h2>This work cites%s</h2>\n%s\n</section>\n"
         "<section>\n<h2>Cited by%s</h2>\n%s\n</section>\n"
-        '<p class="more"><a href="/opac/citation/%s">JSON</a></p>\n'
         % (_esc(r.get("work_id", "")),
            _esc(r.get("title", "")), _esc(r.get("byline", "")),
            _esc(r.get("year", "")),
@@ -395,8 +376,7 @@ def citation_page(work_id, meshsort=""):
            _esc(_status_label(r.get("indexing_status", ""))),
            _esc(r.get("first_author", "")),
            chips, links_html,
-           cextra, cites, xextra, cited,
-           _esc(r["work_id"])))
+           cextra, cites, xextra, cited))
     return 200, _page(r.get("title", work_id), body)
 
 
@@ -462,12 +442,11 @@ def serial_page(form):
     body = (
         '<p class="crumb"><a href="/">Home</a> / serial</p>\n'
         "<h1>%s</h1>\n"
-        '<p class="meta">key %s &middot; '
-        '<a href="/opac/serial/%s">JSON</a></p>\n'
+        '<p class="meta">key %s</p>\n'
         "<section>\n<h2>Succession</h2>\n%s\n</section>\n"
         "%s%s"
         % (_esc(obj.get("title", "")), _esc(obj.get("key", "")),
-           _esc(form), stable,
+           stable,
            _conflict(obj.get("conflict"), "ISSN key conflicts"),
            _conflict(obj.get("form_conflict"), "Form conflicts")))
     return 200, _page(obj.get("title", form), body)
@@ -552,14 +531,9 @@ def search_page(q, fields, limit, offset):
                   % urlencode({"q": q, "fields": fields,
                                "limit": str(lim),
                                "offset": str(off)})) if has_relations else ""
-    # no results = no window to draw and no data face to offer
-    # (Mark's spec: the graph and JSON links are suppressed on an
-    # honest-empty result - there is nothing to see either way)
-    json_link = ('<p class="more"><a href="/opac/search?%s">JSON</a>'
-                 "</p>\n"
-                 % urlencode({"q": q, "fields": fields,
-                              "limit": str(lim),
-                              "offset": str(off)})) if works else ""
+    # no results = no window to draw; and the JSON links are GONE
+    # from the patron face entirely (Mark's spec, Dec 31: the machine
+    # routes stay live, unadvertised - staff and tests know them)
     body = (
         '<p class="crumb"><a href="/">Home</a> / search</p>\n'
         "<h1>Search</h1>\n"
@@ -570,9 +544,9 @@ def search_page(q, fields, limit, offset):
         '<section id="results" aria-live="polite">\n'
         '<p class="count">%d works in the display window '
         "&middot; field: %s</p>\n"
-        "%s\n</section>\n%s\n%s\n%s\n"
+        "%s\n</section>\n%s\n%s\n"
         % (_esc(q), len(works), _esc(fields),
-           cards, page_links, graph_link, json_link))
+           cards, page_links, graph_link))
     return 200, _page("Search", body)
 
 
@@ -718,13 +692,8 @@ def graph_page(q, fields, limit, offset):
         '<label for="gq">Search</label>\n'
         '<input type="search" id="gq" name="q" value="%s">\n'
         '<button type="submit">Draw</button>\n</form>\n'
-        "%s\n%s\n"
-        % (_esc(urlencode({"q": q})), _esc(q), drawing,
-           ('<p class="more"><a href="/opac/graph?%s">JSON</a></p>\n'
-            % _esc(urlencode({"q": q, "fields": fields,
-                              "limit": str(limit or ""),
-                              "offset": str(offset or "")})))
-           if nodes else ""))
+        "%s\n"
+        % (_esc(urlencode({"q": q})), _esc(q), drawing))
     return 200, _page("Result graph", body)
 
 
