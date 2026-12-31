@@ -375,14 +375,6 @@ def citation_page(work_id, meshsort=""):
                                r.get("citations_total", 0))
     cited, xextra = _cite_list(r.get("cited_by", []),
                                r.get("cited_by_total", 0))
-    ms = r.get("meshsort", "dn")
-    toggle = ('<p class="controls">Sort headings: '
-              '<a href="/ui/citation/%s?meshsort=dn"%s>Dn order</a> &middot; '
-              '<a href="/ui/citation/%s?meshsort=az"%s>A&ndash;Z</a></p>\n'
-              % (_esc(r["work_id"]),
-                 ' class="active"' if ms == "dn" else "",
-                 _esc(r["work_id"]),
-                 ' class="active"' if ms == "az" else ""))
     body = (
         '<p class="crumb"><a href="/">Home</a> / record</p>\n'
         "<h1>%s</h1>\n"
@@ -390,20 +382,20 @@ def citation_page(work_id, meshsort=""):
         '<p class="meta">%s &middot; <span class="badge" '
         'title="status: %s">%s</span>'
         " &middot; %s</p>\n"
-        "<section>\n<h2>MeSH headings%s</h2>\n%s\n<ul class=\"chips\">\n%s"
+        "<section>\n<h2>MeSH headings</h2>\n<ul class=\"chips\">\n%s"
         "</ul>\n</section>\n"
         "<section>\n<h2>Outbound links</h2>\n<p>%s</p>\n</section>\n"
         "<section>\n<h2>This work cites%s</h2>\n%s\n</section>\n"
         "<section>\n<h2>Cited by%s</h2>\n%s\n</section>\n"
-        '<p class="more"><a href="/opac/citation/%s?meshsort=%s">JSON</a></p>\n'
+        '<p class="more"><a href="/opac/citation/%s">JSON</a></p>\n'
         % (_esc(r.get("title", "")), _esc(r.get("byline", "")),
            _esc(r.get("year", "")),
            _esc(r.get("indexing_status", "")),
            _esc(_status_label(r.get("indexing_status", ""))),
            _esc(r.get("first_author", "")),
-           " (" + _esc(ms) + ")", toggle, chips, links_html,
+           chips, links_html,
            cextra, cites, xextra, cited,
-           _esc(r["work_id"]), _esc(ms)))
+           _esc(r["work_id"])))
     return 200, _page(r.get("title", work_id), body)
 
 

@@ -586,10 +586,11 @@ def citation(db, work_id, meshsort=""):
     this IS the Dn, recorded honestly). Each chip joins
     mesh_desc at (dui, version) for its term; an absent desc
     row (dangling DUI) renders term: null, never invented.
-    ?meshsort=dn (default) answers UI order; ?meshsort=az sorts
-    by the casefolded term (nulls last, DUI tiebreak) with every
-    row keeping its dn; any other value is a 400 (the facet's
-    bad-qualifier idiom). The record echoes meshsort. The
+    ?meshsort=az (DEFAULT, the Dec 31 2026 PI ruling: patrons read
+    headings alphabetically) sorts by the casefolded term (nulls
+    last, DUI tiebreak) with every row keeping its dn;
+    ?meshsort=dn answers UI order. Any other value is a 400 (the
+    facet's bad-qualifier idiom). The record echoes meshsort. The
     descriptor-level major-topic flag is NOT stored by the
     loader (major/minor lives at the qualifier depth only), so
     no descriptor asterisk is rendered - a loader-side
@@ -658,7 +659,7 @@ def citation(db, work_id, meshsort=""):
         "indexing_status": t[3], "abs_ptr": t[4],
         "first_author": t[5], "byline": t[6], "doi": t[7],
         "pmcid": t[8], "descriptors": descriptors,
-        "meshsort": meshsort or "dn",
+        "meshsort": meshsort or "az",
         "citations": citations, "citations_total": len(cite_edges),
         "cited_by": cited_by, "cited_by_total": len(rev_edges),
     }]}
