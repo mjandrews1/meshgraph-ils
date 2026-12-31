@@ -512,6 +512,12 @@ def search_page(q, fields, limit, offset):
                   "showing %d-%d of %d</span></p>\n"
                   % (prev, nxt, off + 1, off + len(works), total)
                   if works else "")
+    graph_link = ('<p class="more"><a href="/ui/graph?%s">'
+                  "Graph view &rarr;</a> "
+                  '<span class="count">the same window, drawn as a '
+                  "graph of related works</span></p>\n"
+                  % urlencode({"q": q, "fields": fields,
+                               "limit": str(lim), "offset": str(off)}))
     toggles = "".join(
         '<a href="/ui/search?%s"%s>%s</a>\n'
         % (urlencode({"q": q, "fields": f}),
@@ -530,13 +536,164 @@ def search_page(q, fields, limit, offset):
         '<section id="results" aria-live="polite">\n'
         '<p class="count">%d works in the display window '
         "&middot; field: %s</p>\n"
-        "%s\n</section>\n%s\n"
+        "%s\n</section>\n%s\n%s\n"
         '<p class="more"><a href="/opac/search?%s">JSON</a></p>\n'
         % (_esc(q), toggles, len(works), _esc(fields),
-           cards, page_links,
+           cards, page_links, graph_link,
            urlencode({"q": q, "fields": fields,
                       "limit": str(lim), "offset": str(off)})))
     return 200, _page("Search", body)
+
+
+# ---------------------------------------------------------------- graph
+
+
+def _graph_svg(obj):
+    """Deterministic server-rendered SVG of the result graph (item 26b).
+
+    NO client JavaScript, NO framework (the item-26 stack ruling's
+    doctrine bar: vanilla must first be measured insufficient). The
+    layout is DESCRIPTOR COLUMNS: each cluster (primary descriptor)
+    is one labeled column, works stacked in search-rank order within
+    it - deterministic by construction (same result set, same
+    picture), and the cluster labels come from the thesaurus itself
+    (the survey's reading: MeSH descriptors ARE the label set, no
+    TF*IDF needed). Every interpolated value is escaped; node
+    <title> tooltips carry "work_id - title". Accessibility: the
+    SVG carries role="img" plus an aria-label summary; the full node
+    list lives in the page as real links (the graph is never the
+    only route to a work).
+    """
+    nodes = obj.get("nodes", [])
+    edges = obj.get("edges", [])
+    clusters = obj.get("clusters", [])
+    if not nodes:
+        return ""
+    pos = {}
+    cols = []
+    for cl in clusters:
+        members = [w for w in cl.get("works", []) if w in
+                   {n["work_id"] for n in nodes}]
+        if not members:
+            continue
+        cols.append((cl, members))
+        for j, wid in enumerate(members):
+            pos[wid] = (len(cols) - 1, j)
+    colw, rowh, radius, padx = 240, 46, 11, 40
+    maxrows = max((len(m) for _, m in cols), default=0)
+    width = max(720, len(cols) * colw + padx * 2)
+    height = max(280, maxrows * rowh + 100)
+
+    def _xy(wid):
+        c, r = pos[wid]
+        return padx + c * colw + colw // 2, 58 + r * rowh
+
+    parts = ['<svg xmlns="http://www.w3.org/2000/svg" '
+             'viewBox="0 0 %d %d" role="img" '
+             'aria-label="Result graph: %d works, %d edges, '
+             '%d clusters">'
+             % (width, height, len(nodes), len(edges), len(cols))]
+    for i, (cl, _members) in enumerate(cols):
+        label = (cl.get("term") if cl.get("term") else
+                 (cl.get("dui") or "(no MeSH headings)"))
+        parts.append('<text class="gcl" x="%d" y="30" '
+                     'text-anchor="middle">%s</text>'
+                     % (padx + i * colw + colw // 2, _esc(label)))
+    for e in edges:
+        a, b = e.get("src"), e.get("dst")
+        if a not in pos or b not in pos:
+            continue
+        x1, y1 = _xy(a)
+        x2, y2 = _xy(b)
+        tip = ("%s %s %s" % (a, "cites" if e["class"] == "cites"
+                            else "shares descriptors with", b))
+        parts.append('<line class="gedge %s" x1="%.1f" y1="%.1f" '
+                     'x2="%.1f" y2="%.1f"><title>%s</title></line>'
+                     % (e["class"], x1, y1, x2, y2, _esc(tip)))
+    for n in nodes:
+        wid = n["work_id"]
+        if wid not in pos:
+            continue
+        x, y = _xy(wid)
+        tip = "%s - %s" % (wid, n.get("title", ""))
+        label = "%s %s" % (n.get("first_author") or wid,
+                           n.get("year") or "")
+        parts.append('<g class="gnode"><circle cx="%.1f" cy="%.1f" '
+                     'r="%d"><title>%s</title></circle>'
+                     '<text class="gnode-label" x="%.1f" y="%.1f" '
+                     'text-anchor="middle"><title>%s</title>%s</text>'
+                     "</g>\n"
+                     % (x, y, radius, _esc(tip), x, y + radius + 16,
+                        _esc(tip), _esc(label)))
+    parts.append("</svg>\n")
+    return "".join(parts)
+
+
+def graph_page(q, fields, limit, offset):
+    """The result-graph page (item 26b): the SAME result window as the
+    search page, drawn as a graph. The search gate's honest 400s render
+    as error pages; an empty window renders an honest-empty page (never
+    an invented drawing); the legend keeps the published-vs-inferred
+    line visible (the binding requirement, on the human face too)."""
+    q = q or ""
+    fields = fields or "title"
+    gstat, obj = _srv.graph(_srv.DB, q, fields, limit, offset)
+    if gstat == 400:
+        detail = obj.get("detail") or obj.get("error", "bad request")
+        return _err_page(400, "bad graph: %s" % detail)
+    if gstat != 200:
+        return _err_page(gstat, "graph unavailable (the search "
+                         "companion is down or not yet poured)")
+    nodes = obj.get("nodes", [])
+    edges = obj.get("edges", [])
+    counts = obj.get("edge_counts", {})
+    svg = _graph_svg(obj)
+    if nodes:
+        items = "".join(
+            '<li><a href="/ui/citation/%s">%s</a> '
+            '<span class="count">%s &middot; degree %d</span></li>\n'
+            % (_esc(n["work_id"]), _esc(n.get("title", "")),
+               _esc(n.get("status", "")), n.get("degree", 0))
+            for n in nodes)
+        drawing = ('<figure class="graph">\n%s\n<figcaption>'
+                   '<span class="gkey">cites</span> published '
+                   "citation edges (cite_edge) &middot; "
+                   '<span class="gkey gshared">shared descriptors</span> '
+                   "inferred co-indexing (bare MeSH headings) &middot; "
+                   "column labels are each work's primary MeSH "
+                   "descriptor</figcaption>\n</figure>\n"
+                   '<section id="results" aria-live="polite">\n'
+                   "<h2>Works in the drawing</h2>\n"
+                   '<p class="count">%d works drawn of %d in the '
+                   "window &middot; %d edges (%d cites, %d shared-"
+                   "descriptor) of %d in the window</p>\n"
+                   '<ol class="gnodes">\n%s</ol>\n</section>\n'
+                   % (svg, len(nodes), obj.get("total", 0),
+                      len(edges),
+                      counts.get("cites_rendered", 0),
+                      counts.get("shared_mesh_rendered", 0),
+                      counts.get("cites", 0) +
+                      counts.get("shared_mesh", 0), items))
+    else:
+        drawing = ('<section id="results" aria-live="polite">\n'
+                   "<p>No works in the window "
+                   "(an honest empty, never an invented drawing).</p>"
+                   "\n</section>\n")
+    body = (
+        '<p class="crumb"><a href="/">Home</a> / '
+        '<a href="/ui/search?%s">search</a> / graph</p>\n'
+        "<h1>Result graph</h1>\n"
+        '<form method="get" action="/ui/graph" class="searchbox">\n'
+        '<label for="gq">Search</label>\n'
+        '<input type="search" id="gq" name="q" value="%s">\n'
+        '<button type="submit">Draw</button>\n</form>\n'
+        "%s\n"
+        '<p class="more"><a href="/opac/graph?%s">JSON</a></p>\n'
+        % (_esc(urlencode({"q": q})), _esc(q), drawing,
+           _esc(urlencode({"q": q, "fields": fields,
+                           "limit": str(limit or ""),
+                           "offset": str(offset or "")}))))
+    return 200, _page("Result graph", body)
 
 
 # ---------------------------------------------------------------- router
@@ -577,4 +734,7 @@ def route_ui(segs, qs, auth_header):
         if len(segs) == 2 and segs[1] == "search":
             return search_page(_one(qs, "q"), _one(qs, "fields"),
                                _one(qs, "limit"), _one(qs, "offset"))
+        if len(segs) == 2 and segs[1] == "graph":
+            return graph_page(_one(qs, "q"), _one(qs, "fields"),
+                              _one(qs, "limit"), _one(qs, "offset"))
     return _err_page(404, "not found")

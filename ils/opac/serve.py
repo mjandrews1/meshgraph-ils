@@ -92,6 +92,26 @@ HEAD, deliberately, so the contract stays one verb):
       own serial target, cid-sorted, the served claimant included;
       direct hits never carry it (the collision is the form's).
 
+  GET /opac/graph?q=&fields=&limit=&offset= (item 26b)
+      200 {"q_len", "fields", "total", "limit", "offset",
+           "window": [work_id], "nodes": [{"work_id","title","year",
+           "status","first_author","descriptors","descriptors_total",
+           "degree"}], "edges": [{"src","dst","class","weight",
+           "source"|"algorithm","shared","shared_total"}],
+           "edge_counts": {...}, "clusters": [{"dui","term","works"}]}
+      The search result window as a node graph (read-only): same
+      query gate, same window as /opac/search, capped at
+      GRAPH_WINDOW nodes. Two edge classes, published-vs-inferred
+      distinguishable by design: "cites" (cite_edge rows among the
+      window, source tag carried verbatim) and "shared_mesh"
+      (inferred bare-descriptor co-indexing, algorithm + weight +
+      shared DUI list). Clusters group by primary descriptor with
+      mesh_desc term joins (dangling DUI -> term null, never
+      invented). Edge caps are DISCLOSED in edge_counts (rendered
+      vs total), never silent. Bad params -> search's own 400s;
+      companion down -> 503 (the graph never widens a gate its
+      window shares with search).
+
   GET /staff/space/<name>/count
       401 missing/unknown Bearer token; 403 known token of a non-staff
       class; 200 {"space": name, "count": n} for a known space name.
@@ -777,6 +797,163 @@ SEARCH_Q_CAP = 256
 SEARCH_LIMIT_DEFAULT = 20
 SEARCH_LIMIT_MAX = 100
 SEARCH_OFFSET_MAX = 10000
+# --- The result-graph window contract (item 26b, the graph-view
+# slice, Dec 31 2026). The graph draws THE SEARCH RESULT WINDOW - the
+# same window, the same params, the same companion - never the whole
+# neighborhood: GRAPH_WINDOW nodes at most (the search limit already
+# caps at SEARCH_LIMIT_MAX=100; the graph window is the tighter bound).
+# Two edge classes, published-vs-inferred distinguishable BY DESIGN
+# (the binding requirement): "cites" rows carry their cite_edge
+# source tag verbatim; "shared_mesh" rows carry algorithm + weight +
+# the shared DUI list. The inferred class is the only heuristic edge
+# class in v0 (the survey's honesty line: similarity edges are
+# LABELED as inferred, never dressed as relationships).
+GRAPH_WINDOW = 50
+# The inferred class can be dense (co-indexed works share descriptors
+# by construction); the rendered edge set is capped by weight (desc)
+# with a deterministic (src, dst) tiebreak, and the response carries
+# BOTH totals and rendered counts so the cap is disclosed, never
+# silent (the RESULT_CAP wire-honesty idiom).
+GRAPH_EDGE_CAP = 200
+# Per-edge disclosure caps: the shared-DUI list is capped with the
+# true count alongside (a 40-heading pair shows 20 + shared_total).
+GRAPH_SHARED_LIST_CAP = 20
+GRAPH_DESC_CAP = 8
+
+
+def graph(db, q, fields="title", limit="", offset=""):
+    """GET /opac/graph?q=&fields=&limit=&offset= (item 26b).
+
+    THE SEARCH RESULT WINDOW AS A NODE GRAPH (the result-graph slice,
+    Dec 31 2026; the 26b survey's meshgraph-native reading: the
+    published systems drew topical similarity as a proxy - this route
+    draws the engine's OWN typed, provenance-carrying edges, published
+    vs inferred distinguishable by design).
+
+    Contract: the query gate is SEARCH'S OWN GATE (this calls search()
+    and propagates its 400/503 untouched - one gate, never a second);
+    the window is the search result set capped at GRAPH_WINDOW nodes;
+    every edge is INTER-RESULT (edges to works outside the window are
+    out of the drawing by construction, and the node count plus the
+    window list make the drawing's population auditable).
+
+    Two edge classes:
+      "cites" - published outbound citation edges among the window's
+      works, read from the cite_edge projection (the ref_loader /
+      iCite-frontier rows; the row's source tag rides verbatim as
+      "source", the citation view's own data, never re-derived here).
+      "shared_mesh" - INFERRED co-indexing: two window works sharing
+      one or more bare MeSH descriptors (qual == "" rows only, the
+      facet's one-row-per-descriptor shape; DUIs deduped across
+      versions - superseded descriptor versions coexist by doctrine,
+      and co-indexing is a DUI-level fact). Carries "algorithm",
+      "weight" (shared-heading count) and the capped "shared" DUI
+      list with "shared_total".
+
+    Nodes carry their bare descriptor DUI list (capped, with
+    descriptors_total) and their graph degree. Clusters group nodes
+    by PRIMARY descriptor (their first bare DUI in mesh_edge scan
+    order - MeSH's canonical UI order, the citation view's Dn canon);
+    the cluster's term joins mesh_desc at (dui, latest version) and
+    renders null for a dangling DUI (never invented). Works with no
+    MeSH headings cluster under dui null (the unfiled column).
+
+    All selects are point selects (PK gets and per-work prefix scans
+    on spaces the citation view already reads this way) - pilot band
+    by construction; a window-graph at scale is the recorded TODO
+    (the same shape as the facet's walk-vs-window TODO).
+    """
+    st, obj = search(q, fields, limit, offset)
+    if st != 200:
+        return st, obj
+    window = [w["work_id"] for w in obj.get("results", [])]
+    winset = set(window)
+    # per-work bare descriptor DUIs, deduped across versions, first-seen
+    # (mesh_edge PK scan) order preserved - the primary descriptor IS
+    # the first element
+    descs = {}
+    for wid in window[:GRAPH_WINDOW]:
+        rows = _rows(db.select(MESH_EDGE_SPACE, (wid,)))
+        seen = set()
+        out = []
+        for r in rows:
+            if r[3] == "" and r[1] not in seen:
+                seen.add(r[1])
+                out.append(r[1])
+        descs[wid] = out
+    window = window[:GRAPH_WINDOW]
+    winset = set(window)
+    # published edges: outbound cites among the window's works
+    cites = []
+    for wid in window:
+        for c in _rows(db.select(CITE_EDGE_SPACE, (wid,))):
+            if c[1] in winset:
+                cites.append({
+                    "src": wid, "dst": c[1], "class": "cites",
+                    "source": (c[2] if len(c) > 2 else ""),
+                    "weight": 1,
+                })
+    cites.sort(key=lambda e: (e["src"], e["dst"]))
+    # inferred edges: bare-descriptor co-indexing among window pairs
+    inferred = []
+    wsets = {wid: set(descs[wid]) for wid in window}
+    for i, a in enumerate(window):
+        for b in window[i + 1:]:
+            common = [d for d in descs[a] if d in wsets[b]]
+            if common:
+                inferred.append({
+                    "src": a, "dst": b, "class": "shared_mesh",
+                    "algorithm": "bare_descriptor_overlap",
+                    "weight": len(common),
+                    "shared": common[:GRAPH_SHARED_LIST_CAP],
+                    "shared_total": len(common),
+                })
+    inferred.sort(key=lambda e: (-e["weight"], e["src"], e["dst"]))
+    inferred_rendered = inferred[:GRAPH_EDGE_CAP]
+    # degree over the RENDERED edge set (what the drawing shows)
+    deg = {wid: 0 for wid in window}
+    for e in cites + inferred_rendered:
+        deg[e["src"]] += 1
+        deg[e["dst"]] += 1
+    # clusters by primary descriptor; term joins mesh_desc at the
+    # latest version (the browse canon); dangling DUI renders term null
+    prim = {wid: (descs[wid][0] if descs[wid] else "") for wid in window}
+    groups = {}
+    for wid in window:
+        groups.setdefault(prim[wid], []).append(wid)
+    clusters = []
+    for dui in sorted(groups, key=lambda d: (d == "", d)):
+        term = None
+        if dui:
+            trows = _rows(db.select(MESH_DESC_SPACE, (dui,)))
+            if trows:
+                term = max(trows, key=lambda t: t[1])[2]
+        clusters.append({"dui": dui or None, "term": term,
+                         "works": groups[dui]})
+    nodes = []
+    for w in obj["results"][:GRAPH_WINDOW]:
+        wid = w["work_id"]
+        nodes.append({
+            "work_id": wid, "title": w["title"], "year": w["year"],
+            "status": w["status"], "first_author": w["first_author"],
+            "descriptors": descs[wid][:GRAPH_DESC_CAP],
+            "descriptors_total": len(descs[wid]),
+            "degree": deg.get(wid, 0),
+        })
+    return 200, {
+        "q_len": obj.get("q_len", 0), "fields": obj.get("fields", ""),
+        "total": obj.get("total", 0), "limit": obj.get("limit"),
+        "offset": obj.get("offset"),
+        "window": window,
+        "nodes": nodes,
+        "edges": cites + inferred_rendered,
+        "edge_counts": {
+            "cites": len(cites), "cites_rendered": len(cites),
+            "shared_mesh": len(inferred),
+            "shared_mesh_rendered": len(inferred_rendered),
+        },
+        "clusters": clusters,
+    }
 
 
 def _int_param(raw, default, cap):
@@ -908,6 +1085,9 @@ def route(path_and_query, auth_header):
     if len(segs) == 2 and segs[0] == "opac" and segs[1] == "search":
         return search(_one(qs, "q"), _one(qs, "fields") or "title",
                       _one(qs, "limit"), _one(qs, "offset"))
+    if len(segs) == 2 and segs[0] == "opac" and segs[1] == "graph":
+        return graph(db, _one(qs, "q"), _one(qs, "fields") or "title",
+                     _one(qs, "limit"), _one(qs, "offset"))
     if (len(segs) == 4 and segs[0] == "staff" and segs[1] == "space"
             and segs[3] == "count"):
         return staff_space_count(db, segs[2], auth_header)

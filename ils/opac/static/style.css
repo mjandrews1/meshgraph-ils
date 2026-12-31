@@ -135,3 +135,37 @@ code { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
 @media (max-width: 40rem) {
   header { flex-direction: column; gap: 0.2rem; }
 }
+
+/* Result graph (item 26b): the drawing's classes. Density over
+   decoration, the cycle-1 palette; the published/inferred line is
+   carried by dash, not color alone (accessibility: the legend spells
+   it out in text). */
+figure.graph { margin: 0.6rem 0 1rem; }
+figure.graph svg { width: 100%; height: auto; }
+figure.graph figcaption {
+  color: var(--muted);
+  font-size: 0.85rem;
+  margin-top: 0.35rem;
+}
+.gcl { fill: var(--muted); font-size: 13px; font-weight: 600; }
+.gnode circle {
+  fill: var(--paper);
+  stroke: var(--accent);
+  stroke-width: 2;
+}
+.gnode text {
+  font-size: 11px;
+  fill: var(--ink);
+}
+.gedge.cites { stroke: var(--accent); stroke-width: 1.6; }
+.gedge.shared_mesh {
+  stroke: var(--muted);
+  stroke-width: 1.2;
+  stroke-dasharray: 4 3;
+}
+.gkey {
+  font-weight: 600;
+}
+.gkey.gshared { text-decoration: underline dashed; }
+ol.gnodes { padding-left: 1.4rem; }
+ol.gnodes li { margin: 0.25rem 0; }
