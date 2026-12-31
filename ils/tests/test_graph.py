@@ -134,14 +134,24 @@ if pytest is not None:
     def _companion_env_hermetic():
         """The hermetic-doctrine cure (test_ui.py catches #22-#25):
         _companion() points ILS_FTS_DB at THIS module's temp pour;
-        under pytest the env must be restored after every test so
-        later modules' search tests never inherit it."""
-        old = os.environ.get("ILS_FTS_DB")
+        under pytest the env AND the serve.DB stub must be restored
+        after every test so later modules' search/route tests never
+        inherit either. FOUND LIVE ON THE GUEST Dec 31 2026 (the
+        plain rehearsal runner never exercised this path): the lazy
+        _companion() originally set the env only on its FIRST call,
+        so after this fixture's first teardown every later test
+        silently hit the REAL guest companion (live tell: catline:
+        work_ids inside a stub-corpus assertion). _companion() now
+        sets the env on EVERY call; the fixture pops it per test."""
+        old_env = os.environ.get("ILS_FTS_DB")
+        old_db = getattr(_S, "DB", None)
+        _S.DB = StubDB()
         yield
-        if old is None:
+        if old_env is None:
             os.environ.pop("ILS_FTS_DB", None)
         else:
-            os.environ["ILS_FTS_DB"] = old
+            os.environ["ILS_FTS_DB"] = old_env
+        _S.DB = old_db
 
 
 def _companion():
@@ -151,7 +161,9 @@ def _companion():
                                   "companion.sqlite")
         fts_pour.pour(StubConn(), _COMPANION)
         _OLD_ENV = os.environ.get("ILS_FTS_DB")
-        os.environ["ILS_FTS_DB"] = _COMPANION
+    # EVERY call (the pytest hermetic fixture pops the env between
+    # tests; the first-call-only form was the live Dec 31 bug)
+    os.environ["ILS_FTS_DB"] = _COMPANION
     return _COMPANION
 
 
