@@ -376,7 +376,7 @@ def citation_page(work_id, meshsort=""):
     cited, xextra = _cite_list(r.get("cited_by", []),
                                r.get("cited_by_total", 0))
     body = (
-        '<p class="crumb"><a href="/">Home</a> / record</p>\n'
+        '<p class="crumb"><a href="/">Home</a> / record / %s</p>\n'
         "<h1>%s</h1>\n"
         '<p class="byline">%s</p>\n'
         '<p class="meta">%s &middot; <span class="badge" '
@@ -388,7 +388,8 @@ def citation_page(work_id, meshsort=""):
         "<section>\n<h2>This work cites%s</h2>\n%s\n</section>\n"
         "<section>\n<h2>Cited by%s</h2>\n%s\n</section>\n"
         '<p class="more"><a href="/opac/citation/%s">JSON</a></p>\n'
-        % (_esc(r.get("title", "")), _esc(r.get("byline", "")),
+        % (_esc(r.get("work_id", "")),
+           _esc(r.get("title", "")), _esc(r.get("byline", "")),
            _esc(r.get("year", "")),
            _esc(r.get("indexing_status", "")),
            _esc(_status_label(r.get("indexing_status", ""))),
@@ -504,13 +505,12 @@ def search_page(q, fields, limit, offset):
         entries = "".join(
             '<li class="entry">'
             '<span class="rank">%d</span> '
-            '<span class="wid">%s</span> '
             '<a class="title" href="/ui/citation/%s">%s</a> '
             '<span class="meta">%s / %s '
             '<span class="badge">%s</span></span>'
             "</li>\n"
             % (off + i, _esc(w.get("work_id", "")),
-               _esc(w.get("work_id", "")), _esc(w.get("title", "")),
+               _esc(w.get("title", "")),
                _esc(w.get("first_author", "")),
                _esc(w.get("year", "")),
                _esc(_status_label(w.get("status", "")),

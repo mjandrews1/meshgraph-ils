@@ -87,15 +87,8 @@ ol.hitlist .rank {
   color: var(--rule);
   font-variant-numeric: tabular-nums;
 }
-ol.hitlist .wid {
-  display: inline-block;
-  min-width: 6.5rem;
-  margin-right: 0.4rem;
-  color: var(--rule);
-  font-variant-numeric: tabular-nums;
-}
 ol.hitlist a.title { font-weight: 600; }
-ol.hitlist .meta { display: block; margin: 0.1rem 0 0 8.7rem; }
+ol.hitlist .meta { display: block; margin: 0.1rem 0 0 2.2rem; }
 
 
 .badge {
