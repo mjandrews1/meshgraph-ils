@@ -194,11 +194,11 @@ def test_08_popularity_floor_demoted():
     assert float(gen[0]["score"]) < float(comp["score"]), (
         "the generic B outranked a specific B - the load-bearing"
         " weighting failed")
-    assert float(gen[0]["spec"]) < 0.01, gen[0]
+    assert float(gen[0]["spec_ab"]) < 0.01, gen[0]
     # B_COMP's own A-rows count in its corpus total (AB=12 of
     # b_total=27: the A-rows plus the 15 B-C rows), so spec=0.44 -
     # still an order of magnitude above the generic's 0.006
-    assert 0.4 <= float(comp["spec"]) < 0.5, comp
+    assert 0.4 <= float(comp["spec_ab"]) < 0.5, comp
 
 
 def test_09_non_gap_excluded_by_separation():
@@ -322,7 +322,8 @@ def _sql_dump(rows):
     for i, (subj, obj, pred) in enumerate(rows, 1):
         # an embedded escaped quote exercises unq()'s \' handling
         sname = "S %s O\\'Brien" % subj
-        oname = "O %s" % obj
+        oname = "O %s O\\'Neil" % obj   # the escape rides the
+        # OBJECT name, which the v2 name joins read for C
         tuples.append("(%d,0,'1','%s','%s','%s','aabb',0,'%s','%s',"
                       "'ccdd',0,NULL,NULL,NULL)"
                       % (i, pred, subj, sname, obj, oname))
@@ -439,6 +440,76 @@ def test_18_the_real_flags_top_after_the_triangle_fix():
     assert (B_FQ, C_AORTA) in order[:4], order
     assert order[-1][0] == B_GENERIC, order  # the floor sits last
 
+
+
+
+
+B_MEGA = "C_MEGAHUB"
+C_MEGA_SIDE = "C_MEGA_C"
+
+
+def _mega_corpus_rows():
+    """THE PRODUCTION-FINDING TRAP (live v1 run, Dec 31: B=C0030705,
+    Btot=19.9M, swept the whole top-50 because raw BC magnitudes
+    overwhelmed spec): a mega-hub with a huge-BC pair must NOT
+    outrank a specific B's focused pair under the V2 symmetric
+    score, though it WOULD under v1."""
+    rows = []
+    def add(s, o, p, n):
+        rows.extend([(s, o, p)] * n)
+    add(A, B_COMP, "PROCESS_OF", 12)
+    add(B_COMP, C_AMD, "PART_OF", 15)          # focused pair
+    add(A, B_MEGA, "ASSOCIATED_WITH", 12)      # same AB as complement
+    add(B_MEGA, C_MEGA_SIDE, "ASSOCIATED_WITH", 2000)  # huge BC
+    add(B_MEGA, "C_MNOISE%d", "ASSOCIATED_WITH", 0)
+    for i in range(2988):                       # inflate the hub total
+        add(B_MEGA, "C_MNOISE%d" % i, "ASSOCIATED_WITH", 1)
+    return rows
+
+
+def test_23_v2_symmetric_score_demotes_the_mega_hub():
+    """The live v1 failure, pinned: under v1 the mega pair scores
+    (12 x 12/3000) x 2000 = 96 - above complement->AMD's 80; under
+    v2 it scores 12 x (12/3000) x (2000/3000) = 0.032 vs the focused
+    pair's 12 x 0.444 x 0.556 = 2.96 - demoted ~90x."""
+    import gzip
+    d = tempfile.mkdtemp()
+    gz = os.path.join(d, "mega.sql.gz")
+    with gzip.open(gz, "wt", encoding="latin-1") as f:
+        f.write(_sql_dump(_mega_corpus_rows()))
+    out = os.path.join(d, "out")
+    tsv, _, _, _ = ls.scan(gz, {A}, 5, 5, 5, 10, out, "t23")
+    _, rows = _tsv(tsv)
+    comp = [r for r in rows if r["b"] == B_COMP and r["c"] == C_AMD][0]
+    mega = [r for r in rows if r["b"] == B_MEGA
+            and r["c"] == C_MEGA_SIDE]
+    assert mega, "the mega pair should PASS the gates - the demotion"
+    " is in the score"
+    assert float(mega[0]["score"]) < float(comp["score"]), (
+        "the mega-hub outranked a focused pair - v2 symmetric "
+        "weighting failed")
+    # and the ranking reflects it
+    order = [(r["b"], r["c"]) for r in rows]
+    assert order[0] == (B_COMP, C_AMD), order
+
+
+def test_24_names_ride_the_output():
+    """The v2 display refinement: b_name/c_name joined from the
+    corpus tuples (first-seen name, the escaped-quote test path)."""
+    import gzip
+    d = tempfile.mkdtemp()
+    gz = os.path.join(d, "names.sql.gz")
+    with gzip.open(gz, "wt", encoding="latin-1") as f:
+        f.write(_sql_dump(_probe_rows()))
+    out = os.path.join(d, "out")
+    tsv, md, _, _ = ls.scan(gz, {A}, 5, 5, 5, 10, out, "t24")
+    _, rows = _tsv(tsv)
+    hit = [r for r in rows if r["b"] == B_COMP and r["c"] == C_AMD][0]
+    assert hit["b_name"].startswith("O C_COMPLEMENT"), hit
+    assert "O'Neil" in hit["b_name"], hit  # the unq() escape path
+    assert "O'Neil" in hit["c_name"], hit
+    with open(md, encoding="utf-8") as f:
+        assert "O'Neil" in f.read()  # names ride the report
 
 def main():
     for name, fn in sorted(globals().items()):

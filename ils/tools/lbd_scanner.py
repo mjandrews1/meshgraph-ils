@@ -118,6 +118,7 @@ SQL_TUPLE = re.compile(r"\(" + ",".join(
 #   10 OBJECT_SEMTYPE, 11 OBJECT_NOVELTY, 12 FACT_VALUE,
 #   13 MOD_SCALE, 14 MOD_VALUE
 SQL_PMID, SQL_PRED, SQL_SCUI, SQL_OCUI = 2, 3, 4, 8
+SQL_SNAME, SQL_ONAME = 5, 9
 
 
 class CorpusShapeError(RuntimeError):
@@ -175,7 +176,8 @@ def iter_sql(path):
                 last = m.end()
                 g = m.groups()
                 yield (_unq(g[SQL_PMID]), _unq(g[SQL_PRED]),
-                       _unq(g[SQL_SCUI]), _unq(g[SQL_OCUI]))
+                       _unq(g[SQL_SCUI]), _unq(g[SQL_OCUI]),
+                       _unq(g[SQL_SNAME]), _unq(g[SQL_ONAME]))
             buf = buf[last:]
     finally:
         try:
@@ -217,9 +219,13 @@ def iter_csv(path):
     fh, reader, cols = open_corpus_csv(path)
     ci, cp = cols["PMID"], cols["PREDICATE"]
     cs, co = cols["SUBJECT_CUI"], cols["OBJECT_CUI"]
+    csn = cols.get("SUBJECT_NAME")
+    con = cols.get("OBJECT_NAME")
     try:
         for row in reader:
-            yield row[ci], row[cp], row[cs], row[co]
+            yield (row[ci], row[cp], row[cs], row[co],
+                   row[csn] if csn is not None and csn < len(row) else "",
+                   row[con] if con is not None and con < len(row) else "")
     finally:
         fh.close()
 
@@ -236,19 +242,23 @@ def a_leg(path, anchors):
     census, tuple count). Direction-agnostic: every row with A on
     either side counts the other side once as B candidate and once
     as direct-connection evidence."""
-    ab, ac, preds = {}, {}, {}
+    ab, ac, preds, names = {}, {}, {}, {}
     rows = 0
-    for _pmid, pred, s, o in iter_rows(path):
+    for _pmid, pred, s, o, sname, oname in iter_rows(path):
         rows += 1
         if s in anchors:
             ab[o] = ab.get(o, 0) + 1
             ac[o] = ac.get(o, 0) + 1
+            if o not in names and oname:
+                names[o] = oname
         if o in anchors:
             ab[s] = ab.get(s, 0) + 1
             ac[s] = ac.get(s, 0) + 1
+            if s not in names and sname:
+                names[s] = sname
         p = _polarity(pred)
         preds[p] = preds.get(p, 0) + 1
-    return ab, ac, preds, rows
+    return ab, ac, preds, names, rows
 
 
 def b_adjacency(path, bset, pairs_path):
@@ -261,10 +271,11 @@ def b_adjacency(path, bset, pairs_path):
     sorts and counts it (memory-light at 62M-row scale).
     """
     btot = {}
+    cnames = {}
     n = 0
     out = open(pairs_path, "w", encoding="utf-8")
     try:
-        for _pmid, pred, s, o in iter_rows(path):
+        for _pmid, pred, s, o, sname, oname in iter_rows(path):
             b_side = None
             if s in bset:
                 b_side, other = s, o
@@ -283,10 +294,14 @@ def b_adjacency(path, bset, pairs_path):
                 n += 2
                 continue
             out.write("%s\t%s\t%s\n" % (b_side, other, pol))
+            if other not in cnames and oname and s in bset:
+                cnames[other] = oname
+            if other not in cnames and sname and o in bset:
+                cnames[other] = sname
             n += 1
     finally:
         out.close()
-    return btot, n
+    return btot, cnames, n
 
 
 def aggregate_pairs(pairs_path):
@@ -305,7 +320,8 @@ def aggregate_pairs(pairs_path):
     return counts
 
 
-def rank(anchors, ab, ac, btot, pairs, min_ab, min_bc, max_ac, top):
+def rank(anchors, ab, ac, btot, pairs, min_ab, min_bc, max_ac, top,
+         bnames=None, cnames=None):
     """Pass 3b: the gate + the specificity-weighted score.
 
     Degenerate-triangle exclusions (found live in the sandbox demo):
@@ -327,11 +343,27 @@ def rank(anchors, ab, ac, btot, pairs, min_ab, min_bc, max_ac, top):
         if ac.get(c, 0) > max_ac:
             continue
         bt = btot.get(b, 0) or 1
-        spec = abn / float(bt)
-        score = (abn * spec) * bc
+        spec_ab = abn / float(bt)
+        spec_bc = bc / float(bt)
+        # V2 SCORE (PI ruling Dec 31 2026, after the live v1 run):
+        # SYMMETRIC SPECIFICITY - (AB x AB/B_total) x (BC/B_total).
+        # The v1 multiplicative form (AB x spec_ab x BC) let a
+        # corpus-wide mega-hub sweep the live top-50 (B=C0030705,
+        # Btot=19.9M, spec=0.0006, but BC magnitudes 30k-130k per
+        # pair) - the weighting demoted the B while the raw BC term
+        # overwhelmed it. Normalizing BOTH sides by the same
+        # denominator (the fraction of B's literature that is about
+        # C) caps the mega-hub at its genuine topical fractions and
+        # lets a specific B's real focus rise. The probe quartet was
+        # displaced in v1's top-50; this is the recorded cure.
+        score = (abn * spec_ab) * spec_bc
         rows.append({
             "a": ",".join(sorted(anchors)), "b": b, "c": c,
-            "ab": abn, "b_total": bt, "spec": spec, "bc": bc,
+            "b_name": (bnames or {}).get(b, ""),
+            "c_name": (cnames or {}).get(c, ""),
+            "ab": abn, "b_total": bt,
+            "spec_ab": spec_ab, "spec_bc": spec_bc,
+            "bc": bc,
             "bc_pos": d["POS"], "bc_neg": d["NEG"],
             "ac": ac.get(c, 0), "score": score,
         })
@@ -345,25 +377,28 @@ def scan(path, anchors, min_ab, min_bc, max_ac, top, out_dir, tag=""):
     t0 = time.time()
     if not os.path.isfile(path):
         raise CorpusShapeError("corpus not found: %s" % path)
-    ab, ac, preds, rows1 = a_leg(path, anchors)
+    ab, ac, preds, bnames, rows1 = a_leg(path, anchors)
     bset = {b for b, n in ab.items() if n >= min_ab}
     tmp = tempfile.mkdtemp(prefix="lbd_scan_")
     pairs_path = os.path.join(tmp, "pairs.tsv")
-    btot, npairs = b_adjacency(path, bset, pairs_path)
+    btot, cnames, npairs = b_adjacency(path, bset, pairs_path)
     pairs = aggregate_pairs(pairs_path)
     ranked, total_flagged = rank(anchors, ab, ac, btot, pairs,
-                                 min_ab, min_bc, max_ac, top)
+                                 min_ab, min_bc, max_ac, top,
+                                 bnames, cnames)
     os.makedirs(out_dir, exist_ok=True)
     stem = os.path.join(out_dir, "lbd_scan_%s" % (tag or "a"))
     tsv = stem + ".tsv"
     with open(tsv, "w", encoding="utf-8") as f:
-        f.write("rank\ta\tb\tc\tab\tb_total\tspec\tbc\tbc_pos\t"
-                "bc_neg\tac\tscore\n")
+        f.write("rank\ta\tb\tb_name\tc\tc_name\tab\tb_total\t"
+                "spec_ab\tspec_bc\tbc\tbc_pos\tbc_neg\tac\t"
+                "score\n")
         for i, r in enumerate(ranked, 1):
-            f.write("%d\t%s\t%s\t%s\t%d\t%d\t%.4f\t%d\t%d\t%d\t"
-                    "%d\t%.1f\n"
-                    % (i, r["a"], r["b"], r["c"], r["ab"],
-                       r["b_total"], r["spec"], r["bc"],
+            f.write("%d\t%s\t%s\t%s\t%s\t%s\t%d\t%d\t%.4f\t"
+                    "%.4f\t%d\t%d\t%d\t%d\t%.4f\n"
+                    % (i, r["a"], r["b"], r["b_name"], r["c"],
+                       r["c_name"], r["ab"], r["b_total"],
+                       r["spec_ab"], r["spec_bc"], r["bc"],
                        r["bc_pos"], r["bc_neg"], r["ac"],
                        r["score"]))
     md = stem + ".md"
@@ -387,16 +422,19 @@ def scan(path, anchors, min_ab, min_bc, max_ac, top, out_dir, tag=""):
         f.write("- pairs passing all three gates: %d (the ranked "
                 "output is the top %d of these)\n\n"
                 % (total_flagged, len(ranked)))
-        f.write("## Top flags (score = (AB x AB/B_total) x BC; the"
-                " B-specificity weighting is load-bearing)\n\n")
+        f.write("## Top flags (V2 score = (AB x AB/B_total) x "
+                "(BC/B_total) - SYMMETRIC specificity, the PI "
+                "ruling after the live v1 mega-hub finding; both "
+                "fractions of B's own literature)\n\n")
         for r in ranked:
-            f.write("- %s -[%s]-> %s -[%s]-> %s (AB=%d Btot=%d "
-                    "spec=%.3f BC=%d [%d pos / %d neg] AC=%d "
-                    "score=%.1f)\n"
-                    % (r["a"], r["b"], r["b"], r["c"], r["a"],
-                       r["ab"], r["b_total"], r["spec"], r["bc"],
-                       r["bc_pos"], r["bc_neg"], r["ac"],
-                       r["score"]))
+            f.write("- %s -[%s (%s)]-> %s -[%s (%s)]-> %s (AB=%d "
+                    "Btot=%d spec_ab=%.4f spec_bc=%.4f BC=%d [%d "
+                    "pos / %d neg] AC=%d score=%.4f)\n"
+                    % (r["a"], r["b"], r["b_name"] or "?", r["b"],
+                       r["c"], r["c_name"] or "?", r["a"],
+                       r["ab"], r["b_total"], r["spec_ab"],
+                       r["spec_bc"], r["bc"], r["bc_pos"],
+                       r["bc_neg"], r["ac"], r["score"]))
         if not ranked:
             f.write("(no pairs passed the gate - an honest empty,"
                     " never an invented flag)\n")
