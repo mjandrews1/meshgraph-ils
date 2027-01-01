@@ -359,7 +359,8 @@ def citation_page(work_id, meshsort=""):
     cited, xextra = _cite_list(r.get("cited_by", []),
                                r.get("cited_by_total", 0))
     body = (
-        '<p class="crumb"><a href="/">Home</a> / record / %s</p>\n'
+        '<p class="crumb"><a href="/">Home</a> / record / '
+        '<a href="/ui/raw/%s">%s</a></p>\n'
         "<h1>%s</h1>\n"
         '<p class="byline">%s</p>\n'
         '<p class="meta">%s &middot; <span class="badge" '
@@ -370,17 +371,15 @@ def citation_page(work_id, meshsort=""):
         "<section>\n<h2>Outbound links</h2>\n<p>%s</p>\n</section>\n"
         "<section>\n<h2>This work cites%s</h2>\n%s\n</section>\n"
         "<section>\n<h2>Cited by%s</h2>\n%s\n</section>\n"
-        '<p class="more"><a href="/ui/raw/%s">Raw record</a> - '
-        "the complete record, verbatim</p>\n"
         % (_esc(r.get("work_id", "")),
+           _esc(r.get("work_id", "")),
            _esc(r.get("title", "")), _esc(r.get("byline", "")),
            _esc(r.get("year", "")),
            _esc(r.get("indexing_status", "")),
            _esc(_status_label(r.get("indexing_status", ""))),
            _esc(r.get("first_author", "")),
            chips, links_html,
-           cextra, cites, xextra, cited,
-           _esc(r.get("work_id", ""))))
+           cextra, cites, xextra, cited))
     return 200, _page(r.get("title", work_id), body)
 
 
@@ -435,9 +434,10 @@ def abstract_page(work_id):
                     "(an honest empty, never a placeholder).</p>\n")
     body = (
         '<p class="crumb"><a href="/">Home</a> / '
-        '<a href="/ui/citation/%s">record %s</a> / abstract</p>\n'
+        '<a href="/ui/citation/%s">record</a> '
+        '<a href="/ui/raw/%s">%s</a> / abstract</p>\n'
         "<h1>Abstract</h1>\n%s\n"
-        % (_esc(work_id), _esc(work_id), rendered))
+        % (_esc(work_id), _esc(work_id), _esc(work_id), rendered))
     return 200, _page("Abstract %s" % work_id, body)
 
 

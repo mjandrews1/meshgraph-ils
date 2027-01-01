@@ -382,7 +382,9 @@ def test_25_raw_record_view():
         "the complete projected record, verbatim (escaped quotes)")
     assert '<pre class="raw">' in html
     _, html2 = _ui("/ui/citation/PMID_1")
-    assert "/ui/raw/PMID_1" in html2, "the record page offers the raw view"
+    assert "/ui/raw/PMID_1" in html2, "the crumb's id IS the raw link"
+    assert "Raw record" not in html2, (
+        "the bottom raw line is gone - the crumb carries it")
     st3, _ = _ui("/ui/raw/NOPE_999")
     assert st3 == 404, "an absent identifier is an empty answer"
 
