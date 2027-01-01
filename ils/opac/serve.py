@@ -169,6 +169,7 @@ import re
 import sqlite3
 import sys
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 
@@ -538,19 +539,43 @@ def abstract(work_id):
                  "abstract": body.get("abstract", "")}
 
 
+_POSTINGS_TTL = 600.0   # seconds; the bounded-staleness cache ruling
+_postings_cache = {}    # (dui, version) -> (monotonic_time, count)
+_postings_lock = threading.Lock()
+
+
 def descriptor_postings(db, dui, version):
     """The POSTINGS count for one descriptor: the number of DISTINCT
     works carrying it at this version (bare mesh_edge rows, one per
     work, ALL statuses - the store's population, not a display
     window's). Mark's spec, Jan 1 2027: the record page shows each
-    MeSH heading with its postings to the right. Cost: one
-    facet-class per-dui walk per chip (the same walk the facet page
-    does; a record carries a handful of chips - the full-scale
-    recorded TODO, a (dui,version,work_id) count, covers this too).
+    MeSH heading with its postings to the right.
+
+    THE TTL CACHE (Mark's Jan 1 2027 ruling): the walk is cached
+    in-process for POSTINGS_TTL seconds - the count is stable
+    between refreshes, so repeat renders pay one walk per TTL, not
+    one per page. HONESTY CONTRACT: a refresh re-pours the store
+    WITHOUT restarting this process, so a cached count may be up to
+    POSTINGS_TTL seconds stale; that bound is the disclosure. The
+    cache is capped (cleared whole at 4096 entries - rare, cheap,
+    honest). RETIREMENT PATH: the loader-maintained counter space
+    (queued full-scale TODO) makes this O(1) at the store and the
+    cache retires with the facet's own full-scale TODO.
     """
+    now = time.monotonic()
+    key = (dui, version)
+    with _postings_lock:
+        hit = _postings_cache.get(key)
+        if hit and now - hit[0] < _POSTINGS_TTL:
+            return hit[1]
     rows = _rows(db.select(MESH_EDGE_SPACE, (dui,),
                             index=MESH_EDGE_DUI_INDEX))
-    return len({t[0] for t in rows if t[3] == "" and t[2] == version})
+    n = len({t[0] for t in rows if t[3] == "" and t[2] == version})
+    with _postings_lock:
+        if len(_postings_cache) >= 4096:
+            _postings_cache.clear()
+        _postings_cache[key] = (now, n)
+    return n
 
 
 def citation(db, work_id, meshsort=""):
