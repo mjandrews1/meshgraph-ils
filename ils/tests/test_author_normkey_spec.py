@@ -27,7 +27,8 @@ import unicodedata
 
 REPO_ROOT = os.path.dirname(
     os.path.dirname(os.path.abspath(__file__)))
-for p in (os.path.join(REPO_ROOT, "opac"), os.path.join(REPO_ROOT, "loader"),
+for p in (os.path.join(REPO_ROOT, "opac"), os.path.join(REPO_ROOT, "load"),
+          os.path.join(REPO_ROOT, "loader"),
           os.path.join(REPO_ROOT, "tools")):
     if os.path.isdir(p):
         sys.path.insert(0, p)

@@ -121,6 +121,15 @@ MESHEDGE_FAMILY = "meshEdge"
 MESHEDGE_SPACE = "mesh_edge"
 SERIAL_FAMILY = "serial"
 SERIAL_SPACE = "serial"
+# The Author Index Program, Phase A (Jan 1 2027): the work_author
+# projection - ^entity("work", id, "author", n) subscripts become
+# (work_id, seq, display_name, normkey, auth_id) rows; normkey is
+# the R0.5 spec function applied at projection time (ONE HOME: the
+# loader's author_normkey.normalize; serve never normalizes).
+WORK_AUTHOR_SPACE = "work_author"
+sys.path.insert(0, os.path.join(
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "load"))
+from author_normkey import normalize as _normkey
 
 POLL_SECONDS = float(os.environ.get("ILS_SYNC_POLL", "5"))
 TNT_HOST = os.environ.get("TNT_HOST", "127.0.0.1")
@@ -258,6 +267,49 @@ def _project_citation(work_id):
 def _work_attr(work_id, name):
     v = yottadb.get(ENTITY_GLOBAL, (WORK_FAMILY, work_id, name))
     return v.decode("utf-8") if v is not None else ""
+
+
+def _project_work_author(work_id):
+    """Reconcile one work's work_author rows against ^entity truth
+    (the Author Index Program, Phase A; the reconcile idiom): truth
+    is the author subscripts ^entity("work", id, "author", n) with
+    n numeric by loader construction; each row is (work_id, seq,
+    display_name, normkey, auth_id) where display_name is the
+    VERBATIM name part before the tilde (evidence, never identity;
+    the ~kind~init_only tail is the loader's, not projected here -
+    it is the Phase B corporate-type source), normkey is the spec
+    function applied now, auth_id "" until the authority slice.
+    Rows not in truth are deleted; the rest replaced. A killed work
+    branch deletes all its rows."""
+    if yottadb.data(ENTITY_GLOBAL, (WORK_FAMILY, work_id)) == 0:
+        for tup in _select_prefix(WORK_AUTHOR_SPACE, work_id, 2):
+            tnt.delete(WORK_AUTHOR_SPACE, (work_id, tup[1]))
+        return
+    truth = {}
+    n = ""
+    while True:
+        try:
+            n = yottadb.subscript_next(
+                ENTITY_GLOBAL, (WORK_FAMILY, work_id, "author", n))
+        except yottadb.YDBNodeEnd:
+            break
+        v = yottadb.get(ENTITY_GLOBAL, (WORK_FAMILY, work_id, "author", n))
+        if v is None:
+            continue
+        display = v.decode("utf-8").split("~", 1)[0]
+        try:
+            seq = int(n)
+        except (ValueError, TypeError):
+            log.error("work_author: non-numeric author subscript %r "
+                      "on %s skipped (loader contract is numeric)",
+                      n, work_id)
+            continue
+        truth[seq] = (work_id, seq, display, _normkey(display), "")
+    for tup in _select_prefix(WORK_AUTHOR_SPACE, work_id, 2):
+        if tup[1] not in truth:
+            tnt.delete(WORK_AUTHOR_SPACE, (work_id, tup[1]))
+    for seq, row in sorted(truth.items()):
+        tnt.replace(WORK_AUTHOR_SPACE, row)
 
 
 def _mesh_edge_truth(node_id):
@@ -411,6 +463,12 @@ def sync_pass() -> int:
         elif family == WORK_FAMILY:
             try:
                 _project_citation(node_id)
+                # work-family writes re-project BOTH the citation
+                # tuple AND the work_author rows (the Author Index
+                # Program: an author write IS a work-family change;
+                # the reconcile re-reads truth, so citation-only
+                # changes simply re-derive the same author rows).
+                _project_work_author(node_id)
             except Exception:
                 log.exception("citation projection failed at seq %d "
                               "(id %s); holding checkpoint at %d",
