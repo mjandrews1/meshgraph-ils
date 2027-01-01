@@ -424,9 +424,7 @@ def raw_page(work_id):
         '<p class="crumb"><a href="/">Home</a> / '
         '<a href="/ui/citation/%s">record %s</a> / raw</p>\n'
         "<h1>Raw record</h1>\n"
-        '<p class="meta">The complete projected record for %s, '
-        "verbatim - every field the store holds, nothing "
-        "interpreted.</p>\n"
+        '<p class="meta">The complete projected record for %s:</p>\n'
         '<pre class="raw">%s</pre>\n'
         % (_esc(work_id), _esc(work_id), _esc(work_id),
            _esc(json.dumps(obj, indent=2))))
