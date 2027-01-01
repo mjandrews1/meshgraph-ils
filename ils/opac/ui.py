@@ -609,9 +609,10 @@ def search_page(q, fields, limit, offset):
         '<button type="submit">Search</button>\n</form>\n'
         '<section id="results" aria-live="polite">\n'
         '<p class="count">%d works in the display window '
-        "&middot; field: %s</p>\n"
+        "&middot; Implicit Boolean AND search of terms in the "
+        "title and abstract fields</p>\n"
         "%s\n</section>\n%s\n%s\n"
-        % (_esc(q), len(works), _esc(fields),
+        % (_esc(q), len(works),
            cards, page_links, graph_link))
     return 200, _page("Search", body)
 

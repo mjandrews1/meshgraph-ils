@@ -291,7 +291,8 @@ def test_15_search_page_no_field_toggles():
     _companion()
     _, html = _ui("/ui/search?q=gout")
     assert "titles+abstracts" not in html and "all fields" not in html
-    assert "field: title,abstract" in html
+    assert ("Implicit Boolean AND search of terms in the "
+            "title and abstract fields") in html
 
 
 def test_16_home_carries_the_search_box():
