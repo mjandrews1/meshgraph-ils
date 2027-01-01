@@ -640,6 +640,16 @@ def citation(db, work_id, meshsort=""):
     """
     if meshsort and meshsort not in ("dn", "az"):
         return 400, {"error": "bad meshsort"}
+    # THE NORMALIZATION (Jan 1 2027, found by the nightly verifier's
+    # third run): the Dec 31 az ruling changed the ECHO ('meshsort or
+    # "az"') but never normalized the param - with the param absent,
+    # meshsort stays "" and the az sort below NEVER RAN while the
+    # record echoed "az": the face claimed a sort it was not
+    # performing. Every rehearsal passed because the stub corpus's
+    # records carried ONE descriptor (trivially sorted); the live
+    # four-heading record caught it. Normalize: absent param = "az",
+    # the sort applies, the echo is honest.
+    meshsort = meshsort or "az"
     rows = _rows(db.select(CITATION_SPACE, (work_id,)))
     if not rows:
         return 200, {"work_id": work_id, "results": []}
