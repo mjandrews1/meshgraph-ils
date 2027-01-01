@@ -395,6 +395,27 @@ def citation_page(work_id, meshsort=""):
                      % (_esc(st), _esc(_status_label(st))))
     if r.get("first_author"):
         meta_bits.append(_esc(r.get("first_author", "")))
+    # THE AUTHORS SECTION (the Author Index Program, Gate 0 rulings,
+    # Jan 1 2027): alphabetical by the casefolded DISPLAY form (the
+    # spec: the patron sees the name as the source presents it);
+    # below the byline; "N records with this author" as PLAIN TEXT
+    # in Phase A (the author page that carries the name-vs-person
+    # disclosure is Phase B); suppressed entirely on the honest
+    # empty (works with no author rows render no section).
+    authors_section = ""
+    authors = r.get("authors") or []
+    if authors:
+        lines = "".join(
+            '<li class="chip">%s &middot; '
+            '<span class="postings">%d records with this author'
+            "</span></li>\n"
+            % (_esc(a["name"]),
+               _srv.author_postings(_srv.DB, a["normkey"]))
+            for a in sorted(authors,
+                            key=lambda a: a["name"].casefold()))
+        authors_section = ('<section>\n<h2>Authors</h2>\n'
+                           '<ul class="chips">\n%s</ul>\n</section>\n'
+                           % lines)
     mesh_section = ("" if not r.get("descriptors") else
                     "<section>\n<h2>MeSH headings</h2>\n"
                     '<ul class="chips">\n%s</ul>\n</section>\n' % chips)
@@ -413,12 +434,13 @@ def citation_page(work_id, meshsort=""):
         "<h1>%s</h1>\n"
         "%s"
         '<p class="meta">%s</p>\n'
-        "%s%s%s%s"
+        "%s%s%s%s%s"
         % (_esc(r.get("work_id", "")),
            _esc(r.get("work_id", "")),
            _esc(r.get("title", "")), byline_html,
            " &middot; ".join(meta_bits),
-           mesh_section, links_section, cites_section, cited_section))
+           authors_section, mesh_section, links_section,
+           cites_section, cited_section))
     return 200, _page(r.get("title", work_id), body)
 
 

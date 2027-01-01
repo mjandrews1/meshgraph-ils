@@ -227,6 +227,14 @@ CITATION_SPACE = "citation"
 MESH_EDGE_SPACE = "mesh_edge"
 CITE_EDGE_SPACE = "cite_edge"
 MESH_EDGE_DUI_INDEX = "dui_version"
+# the Author Index Program (R0.5-approved spec, the feature branch):
+# tuple (work_id, seq, display_name, normkey, auth_id) - the normkey
+# column is the spec's normalization function APPLIED AT POUR TIME by
+# the loader; serve stays normalization-free, the display form never
+# mutated. The secondary "normkey" index carries the reverse walk
+# and the postings count. auth_id is "" until the authority slice.
+WORK_AUTHOR_SPACE = "work_author"
+WORK_AUTHOR_NORM_INDEX = "normkey"
 MESH_TREE_SPACE = "mesh_tree"
 MESH_TREE_DUI_INDEX = "dui_version"
 # Tree-number shape gate: the mesh_loader canon (character safety,
@@ -578,6 +586,31 @@ def descriptor_postings(db, dui, version):
     return n
 
 
+def author_postings(db, normkey):
+    """The POSTINGS count for one author name string (Phase A of
+    the Author Index Program, Mark's Jan 1 2027 rulings): distinct
+    works carrying this normalized name key. The same TTL-cache
+    pattern as the MeSH postings - one namespaced cache, the same
+    honesty contract (bounded staleness, disclosed in the docstring
+    there), the same counter-space retirement path. The count is
+    per NAME STRING, not per person: the homonym/synonym disclosure
+    lives on the author page when Phase B ships it."""
+    now = time.monotonic()
+    key = ("author", normkey)
+    with _postings_lock:
+        hit = _postings_cache.get(key)
+        if hit and now - hit[0] < _POSTINGS_TTL:
+            return hit[1]
+    rows = _rows(db.select(WORK_AUTHOR_SPACE, (normkey,),
+                            index=WORK_AUTHOR_NORM_INDEX))
+    n = len({t[0] for t in rows})
+    with _postings_lock:
+        if len(_postings_cache) >= 4096:
+            _postings_cache.clear()
+        _postings_cache[key] = (now, n)
+    return n
+
+
 def citation(db, work_id, meshsort=""):
     """GET /opac/citation/<work_id>: one work's projected record.
 
@@ -669,6 +702,10 @@ def citation(db, work_id, meshsort=""):
             descriptors,
             key=lambda d: (d["term"] is None,
                            (d["term"] or "").casefold(), d["dui"]))
+    author_rows = _rows(db.select(WORK_AUTHOR_SPACE, (work_id,)))
+    author_rows.sort(key=lambda a: a[1])   # recorded sequence
+    authors = [{"seq": a[1], "name": a[2], "normkey": a[3],
+                "auth_id": a[4]} for a in author_rows]
     cite_edges = _rows(db.select(CITE_EDGE_SPACE, (work_id,)))
     citations = []
     for c in cite_edges[:CITES_WINDOW]:
@@ -699,6 +736,11 @@ def citation(db, work_id, meshsort=""):
         "indexing_status": t[3], "abs_ptr": t[4],
         "first_author": t[5], "byline": t[6], "doi": t[7],
         "pmcid": t[8], "descriptors": descriptors,
+        # ADDITIVE (the Author Index Program, Phase A contract): the
+        # full author list in recorded sequence, display forms never
+        # normalized (the spec: the patron sees the name as the
+        # source presents it). auth_id "" = uncontrolled (Phase B).
+        "authors": authors,
         "meshsort": meshsort or "az",
         "citations": citations, "citations_total": len(cite_edges),
         "cited_by": cited_by, "cited_by_total": len(rev_edges),
