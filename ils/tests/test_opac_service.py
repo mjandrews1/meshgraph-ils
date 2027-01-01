@@ -381,7 +381,9 @@ def test_citation_route_serves_projected_record(base_url):
     assert {"dn": 1, "dui": "D000001", "version": "2026",
             "status": "medline_indexed",
             "term": "Calcimycin"} in r["descriptors"], obj
-    assert r["meshsort"] == "dn", obj
+    assert r["meshsort"] == "az", obj   # Dec 31 2026 PI ruling (the
+    # fourth stale pin found by the nightly verifier's maiden run,
+    # Jan 1 2027: the DEFAULT is alphabetical by heading text)
     assert all(d["dui"] for d in r["descriptors"])
 
 
