@@ -106,7 +106,10 @@ def _status_label(status):
     return {
         "medline_indexed": "PubMed article",
         "catalog_indexed": "Library catalog record",
+        "preprint_indexed": "Preprint",
         "coci_stub": "Brief citation - full record pending",
+        "icite_stub": "Brief citation - full record pending",
+        "never_indexed": "Not yet indexed",
     }.get(status, status)
 
 

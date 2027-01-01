@@ -407,6 +407,22 @@ def test_26_record_suppresses_empty_fields():
         "the raw view still carries every field")
 
 
+def test_27_status_label_mapping():
+    """The lay-label map (Mark's spec, Jan 1 2027, after the icite_stub
+    sighting): every KNOWN status code carries a lay-readable label;
+    an unknown code passes through verbatim (never invented), and
+    the stub classes (coci/icite) share one patron label - the
+    sighting SOURCE stays in the badge tooltip's raw code."""
+    _companion()
+    assert ui._status_label("medline_indexed") == "PubMed article"
+    assert ui._status_label("catalog_indexed") == "Library catalog record"
+    assert ui._status_label("preprint_indexed") == "Preprint"
+    assert (ui._status_label("icite_stub")
+            == ui._status_label("coci_stub")
+            == "Brief citation - full record pending")
+    assert ui._status_label("some_future_code") == "some_future_code"
+
+
 def main():
     for name, fn in sorted(globals().items()):
         if name.startswith("test_") and callable(fn):
