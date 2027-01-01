@@ -6,11 +6,12 @@ The work under test is found through the live API itself (facet on the
 corpus's canonical descriptor D009157) - no seeded fixtures, every
 assertion reads the real corpus through the real path.
 
-Contract under test (the slice's own docstring in serve.py):
-  - default: descriptor chips enumerated in mesh_edge PK scan order
-    (DUI ascending), dn contiguous 1..n, record echoes meshsort "dn"
-  - az: sorted by casefolded term (null terms last, DUI tiebreak),
-    every row KEEPS its dn (the Dn travels with its heading)
+Contract under test (AMENDED for the Dec 31 2026 PI ruling, verified
+Jan 1 2027: the DEFAULT is alphabetical by heading text):
+  - default (absent param): meshsort "az" - descriptors sorted by
+    casefolded term (null terms last, DUI tiebreak), every row
+    KEEPS its dn (the Dn travels with its heading)
+  - dn: the UI order (mesh_edge PK scan, DUI ascending)
   - any other value -> 400 {"error": "bad meshsort"}
   - the absent-work empty-200 convention is unchanged
 """
@@ -58,15 +59,23 @@ def _descriptors(client, work_id, params=None):
     return r.json()["results"][0]
 
 
-def test_default_enumerates_ui_order_with_contiguous_dn(client, work_with_headings):
+def test_default_is_alphabetical_by_text(client, work_with_headings):
+    """AMENDED for the Dec 31 2026 PI ruling: the absent param
+    answers AZ - alphabetical by the casefolded heading TEXT, null
+    terms last, DUI tiebreak - and every chip keeps its Dn (the
+    numbering travels with the heading; the set stays contiguous,
+    the sequence follows the text)."""
     rec = _descriptors(client, work_with_headings)
-    assert rec["meshsort"] == "dn", "absent param must answer dn order"
+    assert rec["meshsort"] == "az", "absent param must answer az"
     desc = rec["descriptors"]
     assert desc, "fixture picked a non-empty work; descriptors must not be empty here"
-    assert [d["dn"] for d in desc] == list(range(1, len(desc) + 1)), \
-        "dn must be contiguous 1..n in scan order"
-    duis = [d["dui"] for d in desc]
-    assert duis == sorted(duis), "scan order is the mesh_edge PK: DUI ascending"
+    expected = sorted(desc, key=lambda d: (d["term"] is None,
+                                           (d["term"] or "").casefold(),
+                                           d["dui"]))
+    assert [d["dui"] for d in desc] == [d["dui"] for d in expected], \
+        "the default order IS the casefolded-term sort"
+    assert sorted(d["dn"] for d in desc) == list(range(1, len(desc) + 1)), \
+        "the dn set stays contiguous 1..n (order travels with text)"
     for d in desc:
         assert {"dn", "dui", "version", "status", "term"} <= set(d), \
             "every chip must carry the display contract fields"

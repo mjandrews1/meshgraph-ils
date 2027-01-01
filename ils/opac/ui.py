@@ -342,11 +342,13 @@ def citation_page(work_id, meshsort=""):
             _srv.DB, d["dui"], d.get("version", ""))
         term = (d["term"] if d["term"] is not None else
                 "(dangling descriptor, term unresolved)")
-        # one heading per line (Mark's spec, Jan 1 2027): the
-        # count reads as a sentence, "N records with this heading",
-        # linked to the facet page (the store's own population).
+        # one heading per line, ALPHABETICAL BY THE HEADING TEXT
+        # (Mark's spec, Jan 1 2027): the term leads the line so the
+        # list reads alphabetically; the Dn rides in the link's
+        # tooltip (disclosure without a leading number scrambling
+        # the visual order); the count reads as a sentence.
         return ('<li class="chip">'
-                '<a href="/ui/mesh/%s">%d &mdash; %s</a> &middot; '
+                '<a href="/ui/mesh/%s" title="Dn %d">%s</a> &middot; '
                 '<a class="postings" href="/ui/facet/%s">'
                 "%d records with this heading</a>"
                 "</li>\n"

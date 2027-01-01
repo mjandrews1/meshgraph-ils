@@ -436,6 +436,8 @@ def test_28_chips_carry_postings():
     assert ("2 records with this heading"
             in html), "the postings read as a sentence"
     assert '<li class="chip">' in html, "one line per heading"
+    assert 'title="Dn 1"' in html, (
+        "the term leads the line; the Dn rides in the tooltip")
 
 
 def main():
