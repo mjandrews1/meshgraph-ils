@@ -134,17 +134,15 @@ nav.controls input {
   font: inherit;
 }
 
-ul.chips { list-style: none; padding: 0; display: flex; flex-wrap: wrap; }
+/* MeSH headings on the record page: one heading per line
+   (Mark's spec, Jan 1 2027) */
+ul.chips { list-style: none; padding: 0; }
 ul.chips li {
-  display: inline-block;
-  margin: 0.15rem 0.4rem 0.15rem 0;
-  padding: 0.05rem 0.55rem;
-  background: var(--badge);
-  border: 1px solid var(--rule);
-  border-radius: 0.7rem;
-  font-size: 0.85rem;
+  display: block;
+  margin: 0.35rem 0;
+  font-size: 0.95rem;
 }
-ul.chips a.postings { margin-left: 0.3rem; font-weight: 600; }
+ul.chips a.postings { color: var(--muted); }
 
 .abstract { max-width: 46rem; }
 .conflicts { padding-left: 1.1rem; }

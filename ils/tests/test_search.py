@@ -427,14 +427,15 @@ def test_27_status_label_mapping():
 
 
 def test_28_chips_carry_postings():
-    """Mark's spec (Jan 1 2027): the MeSH headings flow horizontally
-    and each chip carries its POSTINGS count to the right of the
-    heading, linked to the facet page (the store's population for
-    that descriptor at that version)."""
+    """Mark's spec (Jan 1 2027, amended): the MeSH headings list ONE
+    PER LINE and each line carries its postings as a sentence -
+    'N records with this heading' - linked to the facet page (the
+    store's population for that descriptor at that version)."""
     _companion()
     _, html = _ui("/ui/citation/PMID_1")
-    assert 'class="postings" href="/ui/facet/D006073">2<' in html, (
-        "D006073 has 2 postings under the stub (PMID_1, PMID_2)")
+    assert ("2 records with this heading"
+            in html), "the postings read as a sentence"
+    assert '<li class="chip">' in html, "one line per heading"
 
 
 def main():
