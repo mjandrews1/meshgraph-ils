@@ -81,6 +81,10 @@ class StubConn:
             return [r for r in self.mesh if r[0] == k[0]]
         if space == "cite_edge" and len(k) == 1:
             return [r for r in self.cites if r[0] == k[0]]
+        if space == "citation" and len(k) == 1 and iterator is None:
+            # point gets are EXACT (the raw/record pages fetch one
+            # work; the pour pages below still walk everything)
+            return [r for r in ROWS if r[0] == k[0]]
         if iterator not in ("GE", "GT") or iterator == "GT":
             return []
         return list(ROWS)
@@ -94,7 +98,7 @@ class StubDB:
         self._conn = conn or StubConn()
 
     def select(self, space, key, index=0):
-        return self._conn.select(space, key, index, "GE", 1000)
+        return self._conn.select(space, key, index, None, None)
 
 
 _COMPANION = None
@@ -363,6 +367,24 @@ def test_24_year_desc_default_order():
     pos = {w["work_id"]: i for i, w in enumerate(obj2["results"])}
     for wid in pos:
         assert ("citation/%s" % wid) in html
+
+
+def test_25_raw_record_view():
+    """Mark's spec (Jan 1 2027): the complete record, verbatim - a
+    /ui/raw/<id> page rendering the citation projection exactly as
+    the machine face serves it (escaped monospace, nothing
+    interpreted), linked from the record page; absent ids stay
+    honest 404s."""
+    _companion()
+    st, html = _ui("/ui/raw/PMID_1")
+    assert st == 200, (st, html)
+    assert '&quot;work_id&quot;' in html, (
+        "the complete projected record, verbatim (escaped quotes)")
+    assert '<pre class="raw">' in html
+    _, html2 = _ui("/ui/citation/PMID_1")
+    assert "/ui/raw/PMID_1" in html2, "the record page offers the raw view"
+    st3, _ = _ui("/ui/raw/NOPE_999")
+    assert st3 == 404, "an absent identifier is an empty answer"
 
 
 def main():

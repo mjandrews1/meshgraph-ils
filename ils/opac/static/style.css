@@ -148,6 +148,17 @@ ul.chips li {
 .abstract { max-width: 46rem; }
 .conflicts { padding-left: 1.1rem; }
 
+/* the raw record view: the audit surface, one monospace block */
+pre.raw {
+  background: var(--badge);
+  border: 1px solid var(--rule);
+  border-radius: 0.4rem;
+  padding: 0.8rem 1rem;
+  overflow-x: auto;
+  font-size: 0.8rem;
+  line-height: 1.45;
+}
+
 code { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
        font-size: 0.9em; }
 

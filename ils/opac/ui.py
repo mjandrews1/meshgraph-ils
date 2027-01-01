@@ -20,6 +20,7 @@ Discipline notes:
   record.
 """
 
+import json
 import os
 from datetime import datetime, timezone
 from html import escape
@@ -369,6 +370,8 @@ def citation_page(work_id, meshsort=""):
         "<section>\n<h2>Outbound links</h2>\n<p>%s</p>\n</section>\n"
         "<section>\n<h2>This work cites%s</h2>\n%s\n</section>\n"
         "<section>\n<h2>Cited by%s</h2>\n%s\n</section>\n"
+        '<p class="more"><a href="/ui/raw/%s">Raw record</a> - '
+        "the complete record, verbatim</p>\n"
         % (_esc(r.get("work_id", "")),
            _esc(r.get("title", "")), _esc(r.get("byline", "")),
            _esc(r.get("year", "")),
@@ -376,8 +379,40 @@ def citation_page(work_id, meshsort=""):
            _esc(_status_label(r.get("indexing_status", ""))),
            _esc(r.get("first_author", "")),
            chips, links_html,
-           cextra, cites, xextra, cited))
+           cextra, cites, xextra, cited,
+           _esc(r.get("work_id", ""))))
     return 200, _page(r.get("title", work_id), body)
+
+
+# ---------------------------------------------------------------- raw
+
+
+def raw_page(work_id):
+    """GET /ui/raw/<work_id> (Mark's spec, Jan 1 2027): the COMPLETE
+    record exactly as the projection holds it - the same object the
+    machine face serves, rendered verbatim in one escaped monospace
+    block. Nothing formatted, nothing summarized, nothing dropped:
+    the raw view is the audit view; the record page is the reading
+    view; both answer the same one projection (no second source of
+    truth to drift)."""
+    cstat, obj = _srv.citation(_srv.DB, work_id, "")
+    if cstat != 200:
+        return _err_page(cstat, "record unavailable")
+    if not obj.get("results"):
+        return _err_page(404, "no record for %s "
+                         "(an absent identifier is an empty answer)"
+                         % work_id)
+    body = (
+        '<p class="crumb"><a href="/">Home</a> / '
+        '<a href="/ui/citation/%s">record %s</a> / raw</p>\n'
+        "<h1>Raw record</h1>\n"
+        '<p class="meta">The complete projected record for %s, '
+        "verbatim - every field the store holds, nothing "
+        "interpreted.</p>\n"
+        '<pre class="raw">%s</pre>\n'
+        % (_esc(work_id), _esc(work_id), _esc(work_id),
+           _esc(json.dumps(obj, indent=2))))
+    return 200, _page("Raw record %s" % work_id, body)
 
 
 # ---------------------------------------------------------------- abstract
@@ -736,6 +771,8 @@ def route_ui(segs, qs, auth_header):
                                          _one(qs, "qual"))
         if len(segs) == 3 and segs[1] == "citation":
             return citation_page(segs[2], _one(qs, "meshsort"))
+        if len(segs) == 3 and segs[1] == "raw":
+            return raw_page(segs[2])
         if len(segs) == 3 and segs[1] == "abstract":
             return abstract_page(segs[2])
         if len(segs) == 3 and segs[1] == "serial":
