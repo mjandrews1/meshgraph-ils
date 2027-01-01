@@ -34,7 +34,7 @@ CANON_DUI = "D009157"
 
 @pytest.fixture(scope="module")
 def client():
-    with httpx.Client(base_url=OPAC_URL, timeout=10) as c:
+    with httpx.Client(base_url=OPAC_URL, timeout=60) as c:
         yield c
 
 

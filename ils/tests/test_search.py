@@ -61,6 +61,12 @@ ROWS = [
 # cites PMID_2. The relations-empty tests inject an empty variant.
 MESH_EDGE = [
     ("PMID_1", "D006073", "2026", "", "medline_indexed"),
+    # SECOND bare descriptor, PK-inserted AFTER D006073 but sorting
+    # BEFORE it (the stub's mesh_desc fallthrough gives every chip the
+    # same junk term, so the az order is the DUI tiebreak): the record
+    # whose PK order is NOT the az order - the case that catches the
+    # normalization gap (found by the nightly verifier's third run)
+    ("PMID_1", "D000001", "2026", "", "medline_indexed"),
     ("PMID_2", "D006073", "2026", "", "medline_indexed"),
 ]
 CITE_EDGE = [("PMID_1", "PMID_2", "pubmed")]
@@ -450,6 +456,27 @@ def test_28_chips_carry_postings():
     assert '<li class="chip">' in html, "one line per heading"
     assert 'title="Dn 1"' in html, (
         "the term leads the line; the Dn rides in the tooltip")
+
+
+def test_30_default_az_actually_sorts():
+    """THE NORMALIZATION REGRESSION (found by the nightly verifier's
+    third run, Jan 1 2027): with the param absent the record echoes
+    'az' - so it must SERVE the az order. The stub's PMID_1 carries
+    two bare descriptors inserted in PK order D006073, D000001 (dn
+    1, 2) whose az order (equal stub terms -> DUI tiebreak) is
+    D000001 FIRST - before the fix, the default served the PK order
+    while echoing 'az': the face claimed a sort it was not
+    performing."""
+    _companion()
+    st, obj = _route("/opac/citation/PMID_1")
+    assert st == 200
+    r = obj["results"][0]
+    assert r["meshsort"] == "az"
+    order = [d["dui"] for d in r["descriptors"]]
+    assert order == ["D000001", "D006073"], (
+        "the absent param serves the az order, not the PK order")
+    assert [d["dn"] for d in r["descriptors"]] == [2, 1], (
+        "the Dn travels with its heading")
 
 
 def test_29_authors_section_gate0_contract():
