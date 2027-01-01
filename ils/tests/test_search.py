@@ -78,6 +78,8 @@ class StubConn:
     def select(self, space, key, index=0, iterator=None, limit=None):
         k = tuple(key)
         if space == "mesh_edge" and len(k) == 1:
+            if index == "dui_version":
+                return [r for r in self.mesh if r[1] == k[0]]
             return [r for r in self.mesh if r[0] == k[0]]
         if space == "cite_edge" and len(k) == 1:
             return [r for r in self.cites if r[0] == k[0]]
@@ -421,6 +423,17 @@ def test_27_status_label_mapping():
             == ui._status_label("coci_stub")
             == "Brief citation - full record pending")
     assert ui._status_label("some_future_code") == "some_future_code"
+
+
+def test_28_chips_carry_postings():
+    """Mark's spec (Jan 1 2027): the MeSH headings flow horizontally
+    and each chip carries its POSTINGS count to the right of the
+    heading, linked to the facet page (the store's population for
+    that descriptor at that version)."""
+    _companion()
+    _, html = _ui("/ui/citation/PMID_1")
+    assert 'class="postings" href="/ui/facet/D006073">2<' in html, (
+        "D006073 has 2 postings under the stub (PMID_1, PMID_2)")
 
 
 def main():

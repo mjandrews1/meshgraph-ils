@@ -333,12 +333,23 @@ def citation_page(work_id, meshsort=""):
                          "(an absent identifier is an empty answer)"
                          % work_id)
     r = obj["results"][0]
-    chips = "".join(
-        '<li class="chip"><a href="/ui/mesh/%s">%d &mdash; %s</a></li>\n'
-        % (_esc(d["dui"]), d.get("dn", 0),
-           _esc(d["term"] if d["term"] is not None else
-                "(dangling descriptor, term unresolved)"))
-        for d in r.get("descriptors", []))
+    # POSTINGS (Mark's spec, Jan 1 2027): each heading chip carries
+    # its postings count to the RIGHT, linked to the facet page (the
+    # count is the store's own population for that descriptor at
+    # that version - all statuses, distinct works).
+    def _chip(d):
+        postings = _srv.descriptor_postings(
+            _srv.DB, d["dui"], d.get("version", ""))
+        term = (d["term"] if d["term"] is not None else
+                "(dangling descriptor, term unresolved)")
+        return ('<li class="chip">'
+                '<a href="/ui/mesh/%s">%d &mdash; %s</a> '
+                '<a class="postings" href="/ui/facet/%s">%d</a>'
+                "</li>\n"
+                % (_esc(d["dui"]), d.get("dn", 0), _esc(term),
+                   _esc(d["dui"]), postings))
+
+    chips = "".join(_chip(d) for d in r.get("descriptors", []))
     links = []
     if r.get("doi"):
         links.append('<a href="https://doi.org/%s">doi:%s</a>'

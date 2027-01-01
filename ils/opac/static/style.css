@@ -134,7 +134,7 @@ nav.controls input {
   font: inherit;
 }
 
-ul.chips { list-style: none; padding: 0; }
+ul.chips { list-style: none; padding: 0; display: flex; flex-wrap: wrap; }
 ul.chips li {
   display: inline-block;
   margin: 0.15rem 0.4rem 0.15rem 0;
@@ -144,6 +144,7 @@ ul.chips li {
   border-radius: 0.7rem;
   font-size: 0.85rem;
 }
+ul.chips a.postings { margin-left: 0.3rem; font-weight: 600; }
 
 .abstract { max-width: 46rem; }
 .conflicts { padding-left: 1.1rem; }

@@ -538,6 +538,21 @@ def abstract(work_id):
                  "abstract": body.get("abstract", "")}
 
 
+def descriptor_postings(db, dui, version):
+    """The POSTINGS count for one descriptor: the number of DISTINCT
+    works carrying it at this version (bare mesh_edge rows, one per
+    work, ALL statuses - the store's population, not a display
+    window's). Mark's spec, Jan 1 2027: the record page shows each
+    MeSH heading with its postings to the right. Cost: one
+    facet-class per-dui walk per chip (the same walk the facet page
+    does; a record carries a handful of chips - the full-scale
+    recorded TODO, a (dui,version,work_id) count, covers this too).
+    """
+    rows = _rows(db.select(MESH_EDGE_SPACE, (dui,),
+                            index=MESH_EDGE_DUI_INDEX))
+    return len({t[0] for t in rows if t[3] == "" and t[2] == version})
+
+
 def citation(db, work_id, meshsort=""):
     """GET /opac/citation/<work_id>: one work's projected record.
 
