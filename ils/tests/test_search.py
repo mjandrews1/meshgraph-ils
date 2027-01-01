@@ -389,6 +389,24 @@ def test_25_raw_record_view():
     assert st3 == 404, "an absent identifier is an empty answer"
 
 
+def test_26_record_suppresses_empty_fields():
+    """Mark's spec (Jan 1 2027): the reading view shows only what the
+    record carries - empty sections do not render at all (no
+    '(none)', no 'no outbound links'); the raw view still carries
+    every field verbatim (the honesty moved down one level)."""
+    _companion()
+    _, html = _ui("/ui/citation/PPR_1")   # no descriptors, no cites,
+    # no cited-by, no doi/pmcid/abstract ptr under the stub
+    assert "MeSH headings" not in html, "empty sections do not render"
+    assert "Outbound links" not in html
+    assert "This work cites" not in html
+    assert "Cited by" not in html
+    assert "(none)" not in html and "no outbound links" not in html
+    _, raw = _ui("/ui/raw/PPR_1")
+    assert '"descriptors"' in raw.replace("&quot;", chr(34)), (
+        "the raw view still carries every field")
+
+
 def main():
     for name, fn in sorted(globals().items()):
         if name.startswith("test_") and callable(fn):

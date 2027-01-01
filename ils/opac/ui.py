@@ -335,7 +335,7 @@ def citation_page(work_id, meshsort=""):
         % (_esc(d["dui"]), d.get("dn", 0),
            _esc(d["term"] if d["term"] is not None else
                 "(dangling descriptor, term unresolved)"))
-        for d in r.get("descriptors", [])) or "<li>(none)</li>\n"
+        for d in r.get("descriptors", []))
     links = []
     if r.get("doi"):
         links.append('<a href="https://doi.org/%s">doi:%s</a>'
@@ -346,10 +346,10 @@ def citation_page(work_id, meshsort=""):
     if r.get("abs_ptr"):
         links.append('<a href="/ui/abstract/%s">abstract</a>'
                      % _esc(r["work_id"]))
-    links_html = (" &middot; ".join(links)) or "<em>no outbound links</em>"
+    links_html = " &middot; ".join(links)
 
     def _cite_list(rows, total):
-        items = "".join(_card(w) for w in rows) or "<p>(none)</p>\n"
+        items = "".join(_card(w) for w in rows)
         extra = (' <span class="count">showing %d of %d</span>'
                  % (len(rows), total)) if total > len(rows) else ""
         return items, extra
@@ -358,28 +358,47 @@ def citation_page(work_id, meshsort=""):
                                r.get("citations_total", 0))
     cited, xextra = _cite_list(r.get("cited_by", []),
                                r.get("cited_by_total", 0))
+    # EMPTY-FIELD SUPPRESSION (Mark's spec, Jan 1 2027): the reading
+    # view shows only what the record carries - empty fields and
+    # empty sections simply do not render (no "(none)", no "no
+    # outbound links"). The honesty moved DOWN one level: the raw
+    # view still shows every field verbatim, empty or not; the data
+    # face never changed.
+    byline_html = ('<p class="byline">%s</p>\n'
+                   % _esc(r.get("byline", ""))
+                   ) if r.get("byline") else ""
+    meta_bits = []
+    if r.get("year"):
+        meta_bits.append(_esc(r.get("year", "")))
+    st = r.get("indexing_status", "")
+    meta_bits.append('<span class="badge" title="status: %s">%s</span>'
+                     % (_esc(st), _esc(_status_label(st))))
+    if r.get("first_author"):
+        meta_bits.append(_esc(r.get("first_author", "")))
+    mesh_section = ("" if not r.get("descriptors") else
+                    "<section>\n<h2>MeSH headings</h2>\n"
+                    '<ul class="chips">\n%s</ul>\n</section>\n' % chips)
+    links_section = ("" if not links else
+                     "<section>\n<h2>Outbound links</h2>\n"
+                     "<p>%s</p>\n</section>\n" % links_html)
+    cites_section = ("" if not r.get("citations_total") else
+                     "<section>\n<h2>This work cites%s</h2>\n%s\n"
+                     "</section>\n" % (cextra, cites))
+    cited_section = ("" if not r.get("cited_by_total") else
+                    "<section>\n<h2>Cited by%s</h2>\n%s\n"
+                    "</section>\n" % (xextra, cited))
     body = (
         '<p class="crumb"><a href="/">Home</a> / record / '
         '<a href="/ui/raw/%s">%s</a></p>\n'
         "<h1>%s</h1>\n"
-        '<p class="byline">%s</p>\n'
-        '<p class="meta">%s &middot; <span class="badge" '
-        'title="status: %s">%s</span>'
-        " &middot; %s</p>\n"
-        "<section>\n<h2>MeSH headings</h2>\n<ul class=\"chips\">\n%s"
-        "</ul>\n</section>\n"
-        "<section>\n<h2>Outbound links</h2>\n<p>%s</p>\n</section>\n"
-        "<section>\n<h2>This work cites%s</h2>\n%s\n</section>\n"
-        "<section>\n<h2>Cited by%s</h2>\n%s\n</section>\n"
+        "%s"
+        '<p class="meta">%s</p>\n'
+        "%s%s%s%s"
         % (_esc(r.get("work_id", "")),
            _esc(r.get("work_id", "")),
-           _esc(r.get("title", "")), _esc(r.get("byline", "")),
-           _esc(r.get("year", "")),
-           _esc(r.get("indexing_status", "")),
-           _esc(_status_label(r.get("indexing_status", ""))),
-           _esc(r.get("first_author", "")),
-           chips, links_html,
-           cextra, cites, xextra, cited))
+           _esc(r.get("title", "")), byline_html,
+           " &middot; ".join(meta_bits),
+           mesh_section, links_section, cites_section, cited_section))
     return 200, _page(r.get("title", work_id), body)
 
 
