@@ -51,7 +51,7 @@ def _parse_agent_key(key):
 
 
 def run(eng):
-    created = existing = collisions = refused = 0
+    created = existing = collisions = refused = skipped_bad = 0
     seen = set()
     cur = ""
     while True:
@@ -84,14 +84,32 @@ def run(eng):
         # IDENTITY contract is the rebuild's, not this counter's)
         from author_normkey import normalize
         was_present = eng.auth_get(normalize(heading)) is not None
-        seed(eng, name)
+        # COUNTED-AND-KEPT (the loader doctrine, found missing by
+        # the live corpus Jan 2 2027): one unusable heading must
+        # cost its OWN row, never the walk. The first full run
+        # died at %YDB-E-GVSUBOFLOW on a genuine ~280-char
+        # corporate heading (the avian-influenza executive
+        # committee) - a real name, too long for the engine's
+        # subscript ceiling. The heading is logged, counted, and
+        # the walk continues; the overlong-key design question
+        # (hash-tail exception to no-surrogate-keys, full heading
+        # kept as display) is a recorded PI question, NOT silently
+        # decided here.
+        try:
+            seed(eng, name)
+        except Exception as exc:   # noqa: BLE001 - keep walking
+            sys.stderr.write(
+                "seed skipped (counted, kept): %r -> %s: %s\n"
+                % (heading[:120], type(exc).__name__, exc))
+            skipped_bad += 1
+            continue
         if was_present:
             existing += 1
         else:
             created += 1
     return {"distinct": len(seen), "created": created,
             "existing": existing, "collisions": collisions,
-            "refused": refused}
+            "refused": refused, "skipped_bad": skipped_bad}
 
 
 def main():
@@ -99,7 +117,8 @@ def main():
     r = run(eng)
     print("author seed pass: distinct headings=%(distinct)d "
           "created=%(created)d existing=%(existing)d "
-          "collisions=%(collisions)d refused=%(refused)d" % r)
+          "collisions=%(collisions)d refused=%(refused)d "
+          "skipped_bad=%(skipped_bad)d" % r)
     return 0
 
 
