@@ -141,13 +141,28 @@ class RealEngine:
             self._ydb.delete("^entity", ("author", target, "ref", normkey))
 
     def judge_append(self, line):
-        seq = ""
+        """Append one register record under ^authJudge(<zero-padded
+        seq>). THE NULL-SUBSCRIPT TRAP (found live by the first seed
+        pass, Jan 2 2027, %YDB-E-NULSUBSC): a single-level global
+        cannot take the empty-string subscript the daemon's walks
+        use legally (there the '' rides LAST among several
+        subscripts); here the walk on an EMPTY global ends with seq
+        still '' and the set is refused. So: walk to the last
+        record with the same '' -last idiom (legal on ^authJudge
+        because the walk never SETS it), then number from 1,
+        zero-padded to 8 - string $ORDER walks the register in
+        true chronological order (unpadded strings would sort
+        '10' before '2')."""
+        last = ""
         while True:
             try:
-                seq = self._ydb.subscript_next("^authJudge", (seq,))
+                nxt = self._ydb.subscript_next("^authJudge", (last,))
             except self._ydb.YDBNodeEnd:
                 break
-        self._ydb.set("^authJudge", (seq,), line)
+            last = nxt
+        n = (int(last) + 1) if last else 1
+        self._ydb.set("^authJudge", ("%08d" % n,), line)
+        return n
 
     def refs_for(self, auth_id):
         """The reverse set for one heading (the B2 dual-write's
