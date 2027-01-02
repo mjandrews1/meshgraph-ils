@@ -127,6 +127,14 @@ SERIAL_SPACE = "serial"
 # the R0.5 spec function applied at projection time (ONE HOME: the
 # loader's author_normkey.normalize; serve never normalizes).
 WORK_AUTHOR_SPACE = "work_author"
+# The authority layer (Phase B, Jan 2 2027): ^authRef(normkey) is
+# the forward map the auto-link reads; the reverse set lives under
+# the trigger-watched entity global as ^entity("author", auth_id,
+# "ref", normkey) so author-family zchg records reconcile refs.
+AUTHOR_FAMILY = "author"
+AUTHORITY_SPACE = "author_authority"
+NAMEREF_SPACE = "author_name_ref"
+AUTHREF_GLOBAL = "^authRef"
 sys.path.insert(0, os.path.join(
     os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "load"))
 from author_normkey import normalize as _normkey
@@ -304,12 +312,100 @@ def _project_work_author(work_id):
                       "on %s skipped (loader contract is numeric)",
                       n, work_id)
             continue
-        truth[seq] = (work_id, seq, display, _normkey(display), "")
+        normkey = _normkey(display)
+        # THE AUTO-LINK (Phase B; R0.5 s5, the conservative blocking
+        # rule): the row's auth_id fills on EXACT ^authRef hit -
+        # "" otherwise. No initial expansion, no order reversal,
+        # no invention; near-misses stay uncontrolled here and
+        # surface on the author page for human judgment.
+        aref = yottadb.get(AUTHREF_GLOBAL, (normkey,))
+        auth_id = aref.decode("utf-8") if aref is not None else ""
+        truth[seq] = (work_id, seq, display, normkey, auth_id)
     for tup in _select_prefix(WORK_AUTHOR_SPACE, work_id, 2):
         if tup[1] not in truth:
             tnt.delete(WORK_AUTHOR_SPACE, (work_id, tup[1]))
     for seq, row in sorted(truth.items()):
         tnt.replace(WORK_AUTHOR_SPACE, row)
+
+
+def _project_author(auth_id):
+    """Reconcile one authority record and its see-from refs (the
+    Author Index Program Phase B; the reconcile idiom). Truth:
+    ^entity("author", auth_id) = display~type~source~created (the
+    record; branch gone deletes the tuple) and
+    ^entity("author", auth_id, "ref", normkey) (the reverse set,
+    the trigger-watched home; ^authRef is the forward map, written
+    by the same one write path). Refs not in truth are deleted;
+    the rest replaced. THE RIPPLE: every ref (re)moved can change
+    the auth_id of poured work_author rows - each affected normkey
+    re-projects the works carrying it, so a human judgment
+    materializes in the catalog incrementally, the same night it
+    is made."""
+    if yottadb.data(ENTITY_GLOBAL, (AUTHOR_FAMILY, auth_id)) == 0:
+        tnt.delete(AUTHORITY_SPACE, (auth_id,))
+    else:
+        v = yottadb.get(ENTITY_GLOBAL, (AUTHOR_FAMILY, auth_id))
+        parts = v.decode("utf-8").split("~", 3)
+        parts += [""] * (4 - len(parts))   # honest "" for absent tails
+        tnt.replace(AUTHORITY_SPACE,
+                    (auth_id, parts[0], parts[1], parts[2], parts[3]))
+    truth_refs = {}
+    n = ""
+    while True:
+        try:
+            n = yottadb.subscript_next(
+                ENTITY_GLOBAL, (AUTHOR_FAMILY, auth_id, "ref", n))
+        except yottadb.YDBNodeEnd:
+            break
+        truth_refs[n.decode("utf-8")] = True
+    # refs by auth_id secondary: bounded pages over the tree index
+    key = (auth_id,)
+    iterator = ITERATOR_GE
+    stale = []
+    live = []
+    while True:
+        rows = tnt.select(NAMEREF_SPACE, key, index="auth_id",
+                          iterator=iterator, limit=1000)
+        if not rows:
+            break
+        stop = False
+        for t in rows:
+            if t[1] != auth_id:
+                stop = True
+                break
+            (live if t[0] in truth_refs else stale).append(t)
+        if stop or len(rows) < 1000:
+            break
+        key = (auth_id, rows[-1][0])
+        iterator = ITERATOR_GT
+    for t in stale:
+        tnt.delete(NAMEREF_SPACE, (t[0],))
+    for t in live:
+        truth_refs.pop(t[0], None)
+    for normkey in sorted(truth_refs):
+        tnt.replace(NAMEREF_SPACE, (normkey, auth_id))
+    # THE RIPPLE: re-project works carrying any of this auth's keys
+    # (stale removed, live confirmed, new added) - one bounded walk
+    # per normkey, the same path the pour rides.
+    for normkey in sorted(set([t[0] for t in stale] +
+                              [t[0] for t in live] + list(truth_refs))):
+        key2 = (normkey,)
+        iterator2 = ITERATOR_GE
+        while True:
+            rows = tnt.select(WORK_AUTHOR_SPACE, key2, index="normkey",
+                              iterator=iterator2, limit=1000)
+            if not rows:
+                break
+            stop = False
+            for t in rows:
+                if t[3] != normkey:
+                    stop = True
+                    break
+                _project_work_author(t[0])
+            if stop or len(rows) < 1000:
+                break
+            key2 = (normkey, rows[-1][0], rows[-1][1])
+            iterator2 = ITERATOR_GT
 
 
 def _mesh_edge_truth(node_id):
@@ -487,6 +583,19 @@ def sync_pass() -> int:
                 _project_serial(node_id)
             except Exception:
                 log.exception("serial projection failed at seq %d "
+                              "(id %s); holding checkpoint at %d",
+                              seq, node_id, applied)
+                break
+        elif family == AUTHOR_FAMILY:
+            # the authority layer (Phase B, Jan 2 2027): an
+            # author-family write reconciles the authority record,
+            # its see-from refs, AND ripples the affected works'
+            # author rows (the auto-link fill) - one judgment,
+            # one change record, the catalog follows.
+            try:
+                _project_author(node_id)
+            except Exception:
+                log.exception("author projection failed at seq %d "
                               "(id %s); holding checkpoint at %d",
                               seq, node_id, applied)
                 break

@@ -118,10 +118,27 @@ class RealEngine:
         return v.decode("utf-8") if v is not None else None
 
     def ref_set(self, normkey, auth_id):
+        """ONE ACTION, TWO INDEXES OF ONE FACT (the B2 design
+        fact): ^authRef(normkey)=auth_id is the forward map the
+        pour-time auto-link reads; ^entity("author", auth_id,
+        "ref", normkey)=1 is the reverse set under the
+        trigger-watched global, so the daemon's author-family
+        reconcile learns of the change and ripples the affected
+        works. Both written together here, reconciled together by
+        the same projections; neither exists without the other."""
         self._ydb.set("^authRef", (normkey,), auth_id)
+        self._ydb.set("^entity", ("author", auth_id, "ref", normkey), "1")
 
     def ref_del(self, normkey):
+        """The split path: remove the forward map and the reverse
+        set entry together (the reverse set is walked by normkey
+        under the heading - the caller's split knows only the
+        normkey, so the reverse entry is found by reading the
+        forward map first: one honest read, then two deletes)."""
+        target = self.ref_get(normkey)
         self._ydb.delete("^authRef", (normkey,))
+        if target is not None:
+            self._ydb.delete("^entity", ("author", target, "ref", normkey))
 
     def judge_append(self, line):
         seq = ""

@@ -107,6 +107,12 @@ MESHEDGE_SPACE = "mesh_edge"
 # space, projected here exactly as the daemon projects it (rebuild
 # == identity); normkey from the loader's ONE-HOME spec function.
 WORK_AUTHOR_SPACE = "work_author"
+# The authority layer (Phase B, Jan 2 2027): the batch twins of
+# the daemon's _project_author - rebuild == identity.
+AUTHORITY_SPACE = "author_authority"
+NAMEREF_SPACE = "author_name_ref"
+AUTHREF_GLOBAL = "^authRef"
+AUTHOR_FAMILY = "author"
 sys.path.insert(0, os.path.join(
     os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "load"))
 from author_normkey import normalize as _normkey
@@ -238,6 +244,56 @@ def rebuild_work_authors(flush):
             flush.add((wid, seq, display, _normkey(display), ""))
             scanned += 1
         flush.flush()
+    return scanned
+
+
+def rebuild_authorities(flush):
+    """One author_authority tuple per ^entity("author", id) - the
+    Phase B batch twin (rebuild == identity): (auth_id, display,
+    type, source, created), parts split on the record's ~ form with
+    honest "" for absent tails. Valueless nodes (refs only) still
+    carry a record IF the value exists; a branch with no value is
+    skipped (the daemon owns the per-id truth contract; identity
+    here means: what the globals hold is what the space holds)."""
+    scanned = 0
+    cur = ""
+    while True:
+        try:
+            cur = yottadb.subscript_next(
+                ENTITY_GLOBAL, (AUTHOR_FAMILY, cur))
+        except yottadb.YDBNodeEnd:
+            break
+        aid = cur.decode("utf-8")
+        v = yottadb.get(ENTITY_GLOBAL, (AUTHOR_FAMILY, aid))
+        if v is None:
+            continue
+        parts = v.decode("utf-8").split("~", 3)
+        parts += [""] * (4 - len(parts))
+        flush.add((aid, parts[0], parts[1], parts[2], parts[3]))
+        scanned += 1
+    flush.flush()
+    return scanned
+
+
+def rebuild_name_refs(flush):
+    """One author_name_ref tuple per ^authRef(normkey) - the see-
+    from index, the Phase B batch twin (rebuild == identity). The
+    forward map IS the projection's truth here; the entity-side
+    reverse set exists for the daemon's trigger-fed reconcile."""
+    scanned = 0
+    cur = ""
+    while True:
+        try:
+            cur = yottadb.subscript_next(AUTHREF_GLOBAL, (cur,))
+        except yottadb.YDBNodeEnd:
+            break
+        nk = cur.decode("utf-8")
+        v = yottadb.get(AUTHREF_GLOBAL, (nk,))
+        if v is None:
+            continue
+        flush.add((nk, v.decode("utf-8")))
+        scanned += 1
+    flush.flush()
     return scanned
 
 
@@ -644,6 +700,10 @@ def main() -> int:
         edges = rebuild_mesh_edges(_Flush(tnt, MESHEDGE_SPACE))
         tnt.eval("box.space.%s:truncate()" % WORK_AUTHOR_SPACE)
         authors = rebuild_work_authors(_Flush(tnt, WORK_AUTHOR_SPACE))
+        tnt.eval("box.space.%s:truncate()" % AUTHORITY_SPACE)
+        authorities = rebuild_authorities(_Flush(tnt, AUTHORITY_SPACE))
+        tnt.eval("box.space.%s:truncate()" % NAMEREF_SPACE)
+        namerefs = rebuild_name_refs(_Flush(tnt, NAMEREF_SPACE))
         tnt.eval("box.space.%s:truncate()" % SERIAL_SPACE)
         serials = rebuild_serials(_Flush(tnt, SERIAL_SPACE))
         tnt.eval("box.space.%s:truncate()" % SUC_SPACE)
@@ -675,11 +735,12 @@ def main() -> int:
     yottadb.delete(PAUSE_GLOBAL, (PAUSE_SUB,))
     print(
         "rebuild catalog+serving: works=%d citations=%d edges=%d "
-        "authors=%d "
+        "authors=%d authorities=%d namerefs=%d "
         "serials=%d succession=%d issn_redirects=%d conflicts=%d "
         "form_conflicts=%d trees=%d cites=%d truncated+rewritten in "
         "%.1fs, pause released"
-        % (works, works, edges, authors, serials, sucs, redirects,
+        % (works, works, edges, authors, authorities, namerefs,
+           serials, sucs, redirects,
            conflicts, form_conflicts, trees, cites, time.time() - started)
     )
     return 0

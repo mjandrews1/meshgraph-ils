@@ -226,6 +226,69 @@ s3a:create_index('normkey', {
 })
 log.info('schema: work_author space ready (5-field PK work_id+seq; normkey tree; memtx at pilot, vinyl at full scale per the capacity model)')
 
+-- Canonical author_authority tuple (the Author Index Program Phase
+-- B, Jan 2 2027): (auth_id, display, type, source, created) - the
+-- projection of ^entity("author", auth_id) =
+-- display~type~source~created. auth_id IS the normalized key of
+-- the authorized heading (R0.5: no surrogate keys). memtx at
+-- pilot, disposable projection, rebuild_catalog restores.
+local s3b = box.space.author_authority
+if s3b then
+  local fmt = s3b:format()
+  if 5 ~= #fmt or 'auth_id' ~= fmt[1].name or 'display' ~= fmt[2].name
+      or 'type' ~= fmt[3].name or 'source' ~= fmt[4].name
+      or 'created' ~= fmt[5].name then
+    s3b:drop()
+    s3b = nil
+    log.warn('schema: dropped foreign-format author_authority (disposable projection; rebuild restores)')
+  end
+end
+s3b = s3b or box.schema.space.create('author_authority', {
+  if_not_exists = true,
+  format = {
+    { name = 'auth_id', type = 'string' },
+    { name = 'display', type = 'string' },
+    { name = 'type',   type = 'string' },
+    { name = 'source', type = 'string' },
+    { name = 'created', type = 'string' },
+  },
+})
+s3b:create_index('primary', {
+  type = 'tree', parts = { { 1, 'string' } }, if_not_exists = true,
+})
+
+-- Canonical author_name_ref tuple: (normkey, auth_id) - the
+-- see-from/variant index, projection of ^authRef(normkey) =
+-- auth_id (the forward map, written together with the reverse set
+-- ^entity("author", auth_id, "ref", normkey) by the ONE write path
+-- in author_merge/author_seed RealEngine.ref_set; the daemon
+-- reconciles by auth_id from the entity side). TREE (auth_id)
+-- secondary for the reverse walk and the NACO see-from export.
+local s3c = box.space.author_name_ref
+if s3c then
+  local fmt = s3c:format()
+  if 2 ~= #fmt or 'normkey' ~= fmt[1].name or 'auth_id' ~= fmt[2].name then
+    s3c:drop()
+    s3c = nil
+    log.warn('schema: dropped foreign-format author_name_ref (disposable projection; rebuild restores)')
+  end
+end
+s3c = s3c or box.schema.space.create('author_name_ref', {
+  if_not_exists = true,
+  format = {
+    { name = 'normkey', type = 'string' },
+    { name = 'auth_id', type = 'string' },
+  },
+})
+s3c:create_index('primary', {
+  type = 'tree', parts = { { 1, 'string' } }, if_not_exists = true,
+})
+s3c:create_index('auth_id', {
+  type = 'tree', parts = { { 2, 'string' } }, if_not_exists = true,
+  unique = false,
+})
+log.info('schema: author authority spaces ready (author_authority 5-field; author_name_ref normkey PK + auth_id tree)')
+
 -- Serving-slice spaces (the serial space was assigned to the serving
 -- slice by the daemon design; shapes owned together with
 -- ils/sync/rebuild_catalog.py + ils/opac/serve.py): the OPAC routes read
