@@ -675,11 +675,12 @@ def main() -> int:
     yottadb.delete(PAUSE_GLOBAL, (PAUSE_SUB,))
     print(
         "rebuild catalog+serving: works=%d citations=%d edges=%d "
+        "authors=%d "
         "serials=%d succession=%d issn_redirects=%d conflicts=%d "
         "form_conflicts=%d trees=%d cites=%d truncated+rewritten in "
         "%.1fs, pause released"
-        % (works, works, edges, serials, sucs, redirects, conflicts,
-           form_conflicts, trees, cites, time.time() - started)
+        % (works, works, edges, authors, serials, sucs, redirects,
+           conflicts, form_conflicts, trees, cites, time.time() - started)
     )
     return 0
 
