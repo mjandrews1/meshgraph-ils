@@ -235,6 +235,16 @@ MESH_EDGE_DUI_INDEX = "dui_version"
 # and the postings count. auth_id is "" until the authority slice.
 WORK_AUTHOR_SPACE = "work_author"
 WORK_AUTHOR_NORM_INDEX = "normkey"
+# The authority layer (Phase B, B3): the author face reads the
+# author_authority and author_name_ref projections - READERS
+# NEVER NEW TRUTH: every judgment write goes through
+# author_merge (the CLI), never through serve.
+AUTHORITY_SPACE = "author_authority"
+NAMEREF_SPACE = "author_name_ref"
+# the display set, the facet-window doctrine (window honesty:
+# works_total carries the true count, the rendered list is a
+# truncated head when the name carries more than the window)
+AUTHOR_WINDOW = 20
 MESH_TREE_SPACE = "mesh_tree"
 MESH_TREE_DUI_INDEX = "dui_version"
 # Tree-number shape gate: the mesh_loader canon (character safety,
@@ -609,6 +619,81 @@ def author_postings(db, normkey):
             _postings_cache.clear()
         _postings_cache[key] = (now, n)
     return n
+
+
+def author(db, normkey):
+    """The AUTHOR face (Phase B, B3; the executable spec's test_04
+    contract): the reverse walk - the works carrying one name
+    string - plus the authority status and the NAME-VS-PERSON
+    disclosure as a FIRST-CLASS field.
+
+    Window honesty: the works list renders the first AUTHOR_WINDOW
+    rows; works_total carries the true count (a name carried by
+    hundreds of works is a postings fact, not a rendering fact).
+
+    Status honesty: auth_id is the exact-key ^authRef projection
+    hit ("" when uncontrolled, disclosed, never faked); the
+    authority record's display form is the AUTHORIZED heading,
+    never the poured string re-dressed.
+
+    The disclosure (R0.5 s7, the Torvik-Smalheiser grounding):
+    this page is about a NAME STRING. One string may be one
+    person, several homonyms, or one synonym among many; authority
+    control links what is safe to link (the exact-key rule), and
+    the judgments layer records what only a human can decide.
+    Person disambiguation is the meshgraph program's probabilistic
+    layer, downstream, consuming these records as evidence."""
+    if not normkey:
+        return 404, {"error": "not found"}
+    rows = _rows(db.select(WORK_AUTHOR_SPACE, (normkey,),
+                           index=WORK_AUTHOR_NORM_INDEX))
+    if not rows:
+        return 404, {"error": "no works carry this name string"}
+    auth_id = ""
+    heading = None
+    ref_rows = _rows(db.select(NAMEREF_SPACE, (normkey,)))
+    if ref_rows:
+        auth_id = ref_rows[0][1]
+    if auth_id:
+        arec = _rows(db.select(AUTHORITY_SPACE, (auth_id,)))
+        if arec:
+            heading = {"display": arec[0][1], "type": arec[0][2],
+                       "source": arec[0][3]}
+    works = []
+    for t in rows[:AUTHOR_WINDOW]:
+        wid = t[0]
+        crow = _rows(db.select(CITATION_SPACE, (wid,)))
+        c = crow[0] if crow else None
+        works.append({
+            "work_id": wid,
+            "seq": t[1],
+            "display_name": t[2],
+            "title": c[1] if c else "",
+            "year": c[2] if c else "",
+            "first_author": c[5] if c else "",
+        })
+    return 200, {
+        "normkey": normkey,
+        "auth_id": auth_id,
+        "heading": heading,
+        "works": works,
+        "works_total": len(rows),
+        "works_window": AUTHOR_WINDOW,
+        "disclosure": {
+            "name": ("This page answers a NAME STRING, exactly as "
+                     "the sources present it. String equality is "
+                     "the only automatic link (the exact-key rule)."),
+            "person": ("A string may be one person, several people "
+                       "who share it (homonyms), or one form among "
+                       "many for the same person (synonyms) - an "
+                       "estimated two-thirds of biomedical author "
+                       "names are vulnerable to one or the other "
+                       "(Torvik & Smalheiser 2009). Human "
+                       "judgments, recorded with rationale, move a "
+                       "name to a controlled heading; the "
+                       "probabilistic person layer is downstream."),
+        },
+    }
 
 
 def citation(db, work_id, meshsort=""):
@@ -1241,6 +1326,8 @@ def route(path_and_query, auth_header):
                     _one(qs, "status"), _one(qs, "qual"))
     if len(segs) == 3 and segs[0] == "opac" and segs[1] == "citation":
         return citation(db, segs[2], _one(qs, "meshsort"))
+    if len(segs) == 3 and segs[0] == "opac" and segs[1] == "author":
+        return author(db, segs[2])
     if len(segs) == 3 and segs[0] == "opac" and segs[1] == "abstract":
         return abstract(segs[2])
     if len(segs) == 3 and segs[0] == "opac" and segs[1] == "serial":

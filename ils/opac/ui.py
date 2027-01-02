@@ -800,6 +800,106 @@ def graph_page(q, fields, limit, offset):
     return 200, _page("Result graph", body)
 
 
+def author_page(normkey):
+    """The AUTHOR page (Phase B, B3; the human face of
+    serve.author): the name string, the controlled status, the
+    disclosure box, and the works window - the reverse of the
+    record page's Authors section."""
+    astat, obj = _srv.author(_srv.DB, normkey)
+    if astat != 200:
+        return _err_page(404, "no works carry this name string "
+                         "(an absent name is an empty answer)")
+    esc = escape(normkey)
+    body = ['<h1>%s</h1>' % esc]
+    if obj["auth_id"]:
+        h = obj.get("heading") or {}
+        body.append(
+            '<p class="auth-status">Controlled heading: '
+            '<strong>%s</strong> (%s, source %s)</p>'
+            % (escape(h.get("display", obj["auth_id"])),
+               escape(h.get("type", "personal")),
+               escape(h.get("source", ""))))
+    else:
+        body.append('<p class="auth-status auth-uncontrolled">'
+                    'Uncontrolled: no authority record carries this '
+                    'exact name string (never faked).</p>')
+    body.append(
+        '<div class="disclosure"><strong>About names and '
+        'persons.</strong> %s %s</div>'
+        % (escape(obj["disclosure"]["name"]),
+           escape(obj["disclosure"]["person"])))
+    body.append("<h2>Works (%d)</h2>" % obj["works_total"])
+    if obj["works_total"] > obj["works_window"]:
+        body.append('<p class="window-note">Showing the first %d '
+                    '(the full set is a postings fact).</p>'
+                    % obj["works_window"])
+    body.append("<ul>")
+    for w in obj["works"]:
+        body.append(
+            '<li><a href="/ui/citation/%s">%s</a> - %s%s</li>'
+            % (escape(w["work_id"]), escape(w["work_id"]),
+               escape(w["title"] or "untitled"),
+               (" (%s)" % escape(w["year"])) if w["year"] else ""))
+    body.append("</ul>")
+    return 200, _page("Author: %s" % normkey, "".join(body))
+
+
+def admin_authors_page(name):
+    """The ADMIN review page (Phase B, B3; the B0 ruling's browser
+    surface - DOCTRINE-SAFE v1): a lookup-driven review of one
+    name string with the EXACT CLI judgment lines generated for
+    copy-paste. Readers never new truth: serve cannot write
+    globals; the judgment itself runs through author_merge (the
+    one write path, operator + rationale mandatory). A future
+    direct-write admin surface is a separate engine-side service,
+    queued - not this page growing a write path."""
+    import author_normkey
+    body = ['<h1>Author review</h1>',
+            '<form method="get" action="/ui/admin/authors">'
+            '<input type="text" name="name" placeholder='
+            '"Name string, as the source presents it"'
+            ' value="%s" size="48"> <button>Look up</button></form>'
+            % escape(name or "")]
+    if not name:
+        body.append('<p class="window-note">Enter a name string to '
+                    'review its status and generate judgment '
+                    'lines.</p>')
+        return 200, _page("Author review", "".join(body))
+    normkey = author_normkey.normalize(name)
+    esc = escape(normkey)
+    body.append("<h2>%s</h2>" % esc)
+    astat, obj = _srv.author(_srv.DB, normkey)
+    if astat != 200:
+        body.append('<p class="auth-uncontrolled">No works carry '
+                    'this string in the catalog.</p>')
+        return 200, _page("Author review", "".join(body))
+    body.append("<p>Works carrying the string: %d. Status: %s"
+                "</p>" % (obj["works_total"],
+                          "controlled (%s)" % escape(obj["auth_id"])
+                          if obj["auth_id"] else
+                          "UNCONTROLLED"))
+    disp = escape((obj.get("heading") or {}).get(
+        "display", name))
+    cli = [
+        "sudo lxc exec ils -- /opt/meshgraph-ils/.venv/bin/python "
+        "/opt/meshgraph-ils/ils/load/author_merge.py create "
+        "\"%s\" --type personal --source naco --operator mark "
+        "--rationale \"...\"" % disp,
+    ]
+    if obj["auth_id"]:
+        cli.append(
+            "sudo lxc exec ils -- /opt/meshgraph-ils/.venv/bin/python "
+            "/opt/meshgraph-ils/ils/load/author_merge.py link "
+            "\"%s\" \"%s\" --operator mark --rationale \"...\""
+            % (disp, escape(obj["auth_id"])))
+    body.append("<h3>Judgment lines (fill the rationale; no "
+                "rationale, no write)</h3><pre>")
+    for c in cli:
+        body.append(escape(c) + "\n")
+    body.append("</pre>")
+    return 200, _page("Author review", "".join(body))
+
+
 # ---------------------------------------------------------------- router
 
 
@@ -831,6 +931,11 @@ def route_ui(segs, qs, auth_header):
                                          _one(qs, "qual"))
         if len(segs) == 3 and segs[1] == "citation":
             return citation_page(segs[2], _one(qs, "meshsort"))
+        if len(segs) == 3 and segs[1] == "author":
+            return author_page(segs[2])
+        if (len(segs) == 3 and segs[1] == "admin"
+                and segs[2] == "authors"):
+            return admin_authors_page(_one(qs, "name"))
         if len(segs) == 3 and segs[1] == "raw":
             return raw_page(segs[2])
         if len(segs) == 3 and segs[1] == "abstract":
