@@ -149,6 +149,35 @@ class RealEngine:
                 break
         self._ydb.set("^authJudge", (seq,), line)
 
+    def refs_for(self, auth_id):
+        """The reverse set for one heading (the B2 dual-write's
+        entity side): ^entity("author", auth_id, "ref", normkey).
+        naco_export's see-froms and the daemon's reconcile both
+        read this shape."""
+        out = []
+        n = ""
+        while True:
+            try:
+                n = self._ydb.subscript_next(
+                    "^entity", ("author", auth_id, "ref", n))
+            except self._ydb.YDBNodeEnd:
+                break
+            out.append(n.decode("utf-8"))
+        return out
+
+    def all_authorities(self):
+        """Every heading key (the export-all walk)."""
+        out = []
+        cur = ""
+        while True:
+            try:
+                cur = self._ydb.subscript_next(
+                    "^entity", ("author", cur))
+            except self._ydb.YDBNodeEnd:
+                break
+            out.append(cur.decode("utf-8"))
+        return out
+
 
 def main(argv=None):
     """The CLI surface (B0 ruling: CLI AND UI). Runs on the guest

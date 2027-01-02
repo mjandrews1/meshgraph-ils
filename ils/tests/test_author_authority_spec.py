@@ -73,6 +73,10 @@ class StubEngine:
     def judge_append(self, record):
         self.judge.append(record)
 
+    def refs_for(self, auth_id):
+        return sorted(k for k, v in self.authref.items()
+                      if v == auth_id)
+
 
 def _marc_name():
     return {"display": "Smith, John A., 1950-", "type": "personal",
