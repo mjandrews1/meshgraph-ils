@@ -103,6 +103,13 @@ PAUSE_GLOBAL = "^syncCtl"
 PAUSE_SUB = "pause"
 CITATION_SPACE = "citation"
 MESHEDGE_SPACE = "mesh_edge"
+# The Author Index Program, Phase A (Jan 1 2027): the work_author
+# space, projected here exactly as the daemon projects it (rebuild
+# == identity); normkey from the loader's ONE-HOME spec function.
+WORK_AUTHOR_SPACE = "work_author"
+sys.path.insert(0, os.path.join(
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "load"))
+from author_normkey import normalize as _normkey
 SERIAL_FAMILY = "serial"
 SERIAL_SPACE = "serial"
 SUC_GLOBAL = "^suc"
@@ -196,6 +203,42 @@ class _Flush:
 def _attr(subs):
     v = yottadb.get(ENTITY_GLOBAL, subs)
     return v.decode("utf-8") if v is not None else ""
+
+
+def rebuild_work_authors(flush):
+    """One work_author row per ^entity("work", id, "author", n):
+    (id, seq, display_name, normkey, "") - the Author Index Program
+    Phase A batch twin of the daemon's _project_work_author (the
+    rebuild == identity contract). display_name is the verbatim
+    name part before the tilde; normkey is the R0.5 spec function
+    (the loader's author_normkey.normalize, ONE HOME) applied now;
+    auth_id "" until the authority slice. Non-numeric author
+    subscripts abort the rebuild fail-loud (the loader contract is
+    numeric; a half-rebuilt author index would silently lie)."""
+    scanned = 0
+    cur = ""
+    while True:
+        try:
+            cur = yottadb.subscript_next(ENTITY_GLOBAL, (WORK_FAMILY, cur))
+        except yottadb.YDBNodeEnd:
+            break
+        wid = cur.decode("utf-8")
+        n = ""
+        while True:
+            try:
+                n = yottadb.subscript_next(
+                    ENTITY_GLOBAL, (WORK_FAMILY, wid, "author", n))
+            except yottadb.YDBNodeEnd:
+                break
+            v = yottadb.get(ENTITY_GLOBAL, (WORK_FAMILY, wid, "author", n))
+            if v is None:
+                continue
+            display = v.decode("utf-8").split("~", 1)[0]
+            seq = int(n)   # fail-loud: the loader contract is numeric
+            flush.add((wid, seq, display, _normkey(display), ""))
+            scanned += 1
+        flush.flush()
+    return scanned
 
 
 def rebuild_citations(flush):
@@ -599,6 +642,8 @@ def main() -> int:
         works = rebuild_citations(_Flush(tnt, CITATION_SPACE))
         tnt.eval("box.space.%s:truncate()" % MESHEDGE_SPACE)
         edges = rebuild_mesh_edges(_Flush(tnt, MESHEDGE_SPACE))
+        tnt.eval("box.space.%s:truncate()" % WORK_AUTHOR_SPACE)
+        authors = rebuild_work_authors(_Flush(tnt, WORK_AUTHOR_SPACE))
         tnt.eval("box.space.%s:truncate()" % SERIAL_SPACE)
         serials = rebuild_serials(_Flush(tnt, SERIAL_SPACE))
         tnt.eval("box.space.%s:truncate()" % SUC_SPACE)
@@ -630,11 +675,12 @@ def main() -> int:
     yottadb.delete(PAUSE_GLOBAL, (PAUSE_SUB,))
     print(
         "rebuild catalog+serving: works=%d citations=%d edges=%d "
+        "authors=%d "
         "serials=%d succession=%d issn_redirects=%d conflicts=%d "
         "form_conflicts=%d trees=%d cites=%d truncated+rewritten in "
         "%.1fs, pause released"
-        % (works, works, edges, serials, sucs, redirects, conflicts,
-           form_conflicts, trees, cites, time.time() - started)
+        % (works, works, edges, authors, serials, sucs, redirects,
+           conflicts, form_conflicts, trees, cites, time.time() - started)
     )
     return 0
 

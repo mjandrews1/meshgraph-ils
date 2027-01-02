@@ -177,6 +177,55 @@ s3:create_index('dui_version', {
 })
 log.info('schema: mesh_edge space ready (7-field PK, qual/verdict item-13; dui+version tree; memtx at pilot, vinyl at full scale per the capacity model)')
 
+-- Canonical work_author tuple (the Author Index Program, Phase A,
+-- Jan 1 2027): (work_id, seq, display_name, normkey, auth_id) - the
+-- projection of ^entity("work", id, "author", n) author subscripts
+-- into the searchable author index. seq is UNSIGNED (numeric sort:
+-- the recorded string-sort trap - "10" < "2" as strings); the PK
+-- (work_id, seq) is one row per author per work in recorded
+-- sequence; the TREE (normkey) index carries the reverse walk and
+-- the postings count (daemon._project_work_author contract).
+-- normkey is the R0.5 spec function applied AT POUR TIME (the
+-- loader's author_normkey.normalize); the display form is never
+-- mutated by normalization. auth_id "" until the Phase B authority
+-- slice; memtx at pilot, vinyl at full scale, same doctrine as
+-- mesh_edge (disposable projection; rebuild_catalog restores).
+local s3a = box.space.work_author
+if s3a then
+  local fmt = s3a:format()
+  if 5 ~= #fmt or 'work_id' ~= fmt[1].name or 'seq' ~= fmt[2].name
+      or 'display_name' ~= fmt[3].name or 'normkey' ~= fmt[4].name
+      or 'auth_id' ~= fmt[5].name then
+    s3a:drop()
+    s3a = nil
+    log.warn('schema: dropped foreign-format work_author (disposable '
+      .. 'projection; run ils/sync/rebuild_catalog.py to restore it '
+      .. 'from globals)')
+  end
+end
+s3a = s3a or box.schema.space.create('work_author', {
+  if_not_exists = true,
+  format = {
+    { name = 'work_id',      type = 'string' },
+    { name = 'seq',         type = 'unsigned' },
+    { name = 'display_name', type = 'string' },
+    { name = 'normkey',     type = 'string' },
+    { name = 'auth_id',     type = 'string' },
+  },
+})
+s3a:create_index('primary', {
+  type = 'tree',
+  parts = { { 1, 'string' }, { 2, 'unsigned' } },
+  if_not_exists = true,
+})
+s3a:create_index('normkey', {
+  type = 'tree',
+  parts = { { 4, 'string' } },
+  if_not_exists = true,
+  unique = false,
+})
+log.info('schema: work_author space ready (5-field PK work_id+seq; normkey tree; memtx at pilot, vinyl at full scale per the capacity model)')
+
 -- Serving-slice spaces (the serial space was assigned to the serving
 -- slice by the daemon design; shapes owned together with
 -- ils/sync/rebuild_catalog.py + ils/opac/serve.py): the OPAC routes read

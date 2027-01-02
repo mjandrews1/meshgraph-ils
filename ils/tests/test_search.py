@@ -70,6 +70,14 @@ MESH_EDGE = [
     ("PMID_2", "D006073", "2026", "", "medline_indexed"),
 ]
 CITE_EDGE = [("PMID_1", "PMID_2", "pubmed")]
+# work_author rows (work_id, seq, display_name, normkey, auth_id) -
+# the Author Index Program contract: Author A appears on TWO works
+# (postings 2), PMID_1 carries two authors in recorded sequence.
+WORK_AUTHOR = [
+    ("PMID_1", 1, "Author A", "author a", ""),
+    ("PMID_1", 2, "Second Author", "second author", ""),
+    ("PMID_2", 1, "Author A", "author a", ""),
+]
 
 
 class StubConn:
@@ -89,6 +97,10 @@ class StubConn:
             return [r for r in self.mesh if r[0] == k[0]]
         if space == "cite_edge" and len(k) == 1:
             return [r for r in self.cites if r[0] == k[0]]
+        if space == "work_author" and len(k) == 1:
+            if index == "normkey":
+                return [r for r in WORK_AUTHOR if r[3] == k[0]]
+            return [r for r in WORK_AUTHOR if r[0] == k[0]]
         if space == "citation" and len(k) == 1 and iterator is None:
             # point gets are EXACT (the raw/record pages fetch one
             # work; the pour pages below still walk everything)
@@ -465,6 +477,29 @@ def test_30_default_az_actually_sorts():
         "the absent param serves the az order, not the PK order")
     assert [d["dn"] for d in r["descriptors"]] == [2, 1], (
         "the Dn travels with its heading")
+
+
+def test_29_authors_section_gate0_contract():
+    """The Author Index Program, Phase A contract (Gate 0 ruled, Jan
+    1 2027): the citation route gains the additive "authors" list in
+    recorded sequence; the record page shows the AUTHORS section -
+    alphabetical by casefolded display form, below the byline and
+    meta, each line "Name - N records with this author" (plain text
+    in Phase A); suppressed on the honest empty."""
+    _companion()
+    st, obj = _route("/opac/citation/PMID_1")
+    assert st == 200 and len(obj["results"][0]["authors"]) == 2, obj
+    assert [a["seq"] for a in obj["results"][0]["authors"]] == [1, 2]
+    _, html = _ui("/ui/citation/PMID_1")
+    assert "<h2>Authors</h2>" in html, "the section renders"
+    i1 = html.find("Author A &middot;")
+    i2 = html.find("Second Author &middot;")
+    assert 0 < i1 < i2, "alphabetical by the casefolded display form"
+    assert "2 records with this author" in html, (
+        "Author A posts on two works (PMID_1, PMID_2)")
+    _, html2 = _ui("/ui/citation/PPR_1")
+    assert "<h2>Authors</h2>" not in html2, (
+        "no author rows: no section (the honest empty)")
 
 
 def main():
