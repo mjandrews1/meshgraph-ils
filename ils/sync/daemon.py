@@ -318,8 +318,18 @@ def _project_work_author(work_id):
         # "" otherwise. No initial expansion, no order reversal,
         # no invention; near-misses stay uncontrolled here and
         # surface on the author page for human judgment.
-        aref = yottadb.get(AUTHREF_GLOBAL, (normkey,))
-        auth_id = aref.decode("utf-8") if aref is not None else ""
+        # GVSUBOFLOW GUARD (found live Jan 2 2027, the daemon
+        # crash-loop): an overlong normkey (the AHA councils
+        # collective, ~260 chars) can never EXIST in ^authRef -
+        # the engine's subscript ceiling refused the write at seed
+        # time - so the READ is guaranteed error too. Guard it:
+        # the name stays honestly uncontrolled (""); the ceiling
+        # is the engine's fact, the crash loop is not its cost.
+        try:
+            aref = yottadb.get(AUTHREF_GLOBAL, (normkey,))
+            auth_id = aref.decode("utf-8") if aref is not None else ""
+        except yottadb.YDBError:
+            auth_id = ""
         truth[seq] = (work_id, seq, display, normkey, auth_id)
     for tup in _select_prefix(WORK_AUTHOR_SPACE, work_id, 2):
         if tup[1] not in truth:

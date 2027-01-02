@@ -241,7 +241,22 @@ def rebuild_work_authors(flush):
                 continue
             display = v.decode("utf-8").split("~", 1)[0]
             seq = int(n)   # fail-loud: the loader contract is numeric
-            flush.add((wid, seq, display, _normkey(display), ""))
+            # THE TWIN'S AUTO-LINK (found live Jan 2 2027): the
+            # batch twin HARDCODED "" while the daemon fills the
+            # exact-key hit - the twins disagreed on identity, a
+            # rebuild would have UNLINKED every auth_id the daemon
+            # had linked. The twin now performs the SAME guarded
+            # read the daemon does (identical semantics, identical
+            # GVSUBOFLOW guard - overlong normkeys stay honestly
+            # uncontrolled in both paths, never an error, never a
+            # divergence).
+            nk = _normkey(display)
+            try:
+                aref = yottadb.get(AUTHREF_GLOBAL, (nk,))
+                auth_id = aref.decode("utf-8") if aref is not None else ""
+            except yottadb.YDBError:
+                auth_id = ""
+            flush.add((wid, seq, display, nk, auth_id))
             scanned += 1
         flush.flush()
     return scanned
